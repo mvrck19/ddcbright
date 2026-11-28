@@ -301,7 +301,7 @@
       const mb = asset => `${Math.round(asset.size / 1048576)} MB`;
       const installer = release.assets.find(a => /setup.*\.exe$/i.test(a.name));
       const portable = release.assets.find(a => /portable.*\.exe$/i.test(a.name));
-      const published = new Date(release.published_at).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+      const published = new Date(release.published_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
       document.getElementById('hero-version').textContent = `Version ${release.tag_name.replace(/^v/, '')}, free and open source`;
       document.getElementById('release-line').textContent = `Version ${release.tag_name.replace(/^v/, '')}, released ${published}.`;
       if (installer) {
