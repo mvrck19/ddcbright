@@ -251,6 +251,7 @@
       <a href="https://github.com/mvrck19/ddcbright">Source</a>
       <a href="https://github.com/mvrck19/ddcbright/issues">Report a problem</a>
       <a href="https://github.com/mvrck19/ddcbright/releases">All releases</a>
+      <a href="https://panoulis.dev/privacy.html">Privacy</a>
     </nav>
   </div>
 </footer>
@@ -294,8 +295,10 @@
     requestAnimationFrame(step);
   }
 
-  // The latest release's version and files, straight from GitHub; the links above work without it
-  fetch('https://api.github.com/repos/mvrck19/ddcbright/releases/latest')
+  // The latest release's version and files: the server's hourly copy of GitHub's answer, so visitors'
+  // browsers never contact GitHub (there's no copy when the page is opened locally). The links above
+  // work without it.
+  fetch('release.json')
     .then(res => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
     .then(release => {
       const mb = asset => `${Math.round(asset.size / 1048576)} MB`;
