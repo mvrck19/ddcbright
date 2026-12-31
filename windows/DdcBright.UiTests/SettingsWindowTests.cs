@@ -147,8 +147,24 @@ public class SettingsWindowTests
         var toggle = window.FindFirstDescendant(cf => cf.ByAutomationId("RoomLightingEnabledToggle"))!;
         ScrollIntoViewport(window, toggle);
 
-        app.ClickUntil(toggle,
-            () => window.FindFirstDescendant(cf => cf.ByAutomationId("RoomProviderTapoBtn")) is not null);
+        try
+        {
+            app.ClickUntil(toggle,
+                () => window.FindFirstDescendant(cf => cf.ByAutomationId("RoomProviderTapoBtn")) is not null);
+        }
+        catch (TimeoutException ex)
+        {
+            var scrollViewer = window.FindFirstDescendant(cf => cf.ByAutomationId("SettingsScrollViewer"));
+            var scrollInfo = scrollViewer is not null && scrollViewer.Patterns.Scroll.IsSupported
+                ? $"rect={scrollViewer.BoundingRectangle}, scrollable={scrollViewer.Patterns.Scroll.Pattern.VerticallyScrollable.Value}, pct={scrollViewer.Patterns.Scroll.Pattern.VerticalScrollPercent.Value}"
+                : "missing";
+            var toggleState = toggle.Patterns.Toggle.IsSupported
+                ? toggle.Patterns.Toggle.Pattern.ToggleState.Value.ToString()
+                : "unsupported";
+            throw new TimeoutException(
+                $"{ex.Message} [window={window.BoundingRectangle}; toggle={toggle.BoundingRectangle}, state={toggleState}; scrollViewer=({scrollInfo})]",
+                ex);
+        }
 
         Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("TapoHostBox")));
         Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("RoomLightingTestButton")));

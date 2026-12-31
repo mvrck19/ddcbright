@@ -90,7 +90,12 @@ public partial class App : System.Windows.Application
             _settings = new Settings();
             _scheduler = new BrightnessScheduler(_settings);
             _ambientSensor = new AmbientLightSensor(_settings);
-            _settingsWindow = new SettingsWindow(_settings);
+            _settingsWindow = new SettingsWindow(_settings)
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = 40,
+                Top = 10,
+            };
             _settingsWindow.Show();
             return;
         }

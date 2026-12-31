@@ -4,7 +4,7 @@
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  Title="DDCBright Settings"
                  Width="460"
-                 MaxHeight="680"
+                 MaxHeight="660"
                  SizeToContent="Height"
                  ExtendsContentIntoTitleBar="True"
                  WindowBackdropType="Mica"
