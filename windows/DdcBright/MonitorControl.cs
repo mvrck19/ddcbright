@@ -90,9 +90,24 @@ public static class MonitorControl
     // open / scheduler tick (as this used to) leaked a set each time. A
     // ReaderWriterLockSlim guards ActiveHandles so InvalidateMonitors() never
     // destroys a handle while an in-flight DDC/CI call is still using it.
+    // dxva2.dll physical monitor handles are 0-based table indices, so
+    // IntPtr.Zero is a valid handle for the first external monitor. Use -1
+    // as the sentinel for WMI-backed internal panels instead of zero.
+    internal static readonly IntPtr NoPhysicalHandle = new(-1);
+
     private static readonly ReaderWriterLockSlim HandlesLock = new();
     private static readonly HashSet<IntPtr> ActiveHandles = [];
     private static List<MonitorHandle>? _monitors;
+
+    internal static void PopulateActiveHandles(IReadOnlyList<MonitorHandle> monitors, ISet<IntPtr> target)
+    {
+        target.Clear();
+        foreach (var monitor in monitors)
+        {
+            if (!monitor.IsInternal)
+                target.Add(monitor.Handle);
+        }
+    }
 
     static MonitorControl()
     {
@@ -122,12 +137,7 @@ public static class MonitorControl
             if (_monitors is null)
             {
                 var enumerated = EnumerateMonitors();
-                ActiveHandles.Clear();
-                foreach (var monitor in enumerated)
-                {
-                    if (monitor.Handle != IntPtr.Zero)
-                        ActiveHandles.Add(monitor.Handle);
-                }
+                PopulateActiveHandles(enumerated, ActiveHandles);
                 _monitors = enumerated;
             }
             return [.. _monitors];
@@ -148,7 +158,7 @@ public static class MonitorControl
             ActiveHandles.Clear();
             foreach (var monitor in old ?? [])
             {
-                if (monitor.Handle != IntPtr.Zero)
+                if (!monitor.IsInternal)
                     DestroyPhysicalMonitor(monitor.Handle);
             }
         }
@@ -203,9 +213,8 @@ public static class MonitorControl
                         claimedWmi.Add(wmiMatch.InstanceName);
                         WmiLevels[wmiMatch.InstanceName] = wmiMatch.Levels;
                         LastKnown[deviceId] = wmiMatch.CurrentBrightness;
-                        if (pm.hPhysicalMonitor != IntPtr.Zero)
-                            DestroyPhysicalMonitor(pm.hPhysicalMonitor);
-                        results.Add(new MonitorHandle(IntPtr.Zero, name, deviceId, wmiMatch.InstanceName, gdiName));
+                        DestroyPhysicalMonitor(pm.hPhysicalMonitor);
+                        results.Add(new MonitorHandle(NoPhysicalHandle, name, deviceId, wmiMatch.InstanceName, gdiName));
                     }
                     else
                     {
@@ -318,7 +327,7 @@ public static class MonitorControl
 
     internal static MonitorCapabilities? GetCapabilities(MonitorHandle monitor)
     {
-        if (monitor.IsInternal || monitor.Handle == IntPtr.Zero)
+        if (monitor.IsInternal)
             return null;
 
         if (CapabilitiesCache.TryGetValue(monitor.DeviceId, out var cached))
@@ -350,7 +359,7 @@ public static class MonitorControl
 
     internal static (uint Current, uint Max)? GetVcpFeature(MonitorHandle monitor, byte vcpCode)
     {
-        if (monitor.IsInternal || monitor.Handle == IntPtr.Zero)
+        if (monitor.IsInternal)
             return null;
 
         HandlesLock.EnterReadLock();
@@ -371,7 +380,7 @@ public static class MonitorControl
 
     internal static bool SetVcpFeature(MonitorHandle monitor, byte vcpCode, uint value)
     {
-        if (monitor.IsInternal || monitor.Handle == IntPtr.Zero)
+        if (monitor.IsInternal)
             return false;
 
         HandlesLock.EnterReadLock();

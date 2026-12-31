@@ -170,4 +170,29 @@ public class MonitorControlTests
         MonitorControl.InvalidateMonitors();
         Assert.Equal(first.Count, MonitorControl.GetMonitors().Count);
     }
+
+    [Fact]
+    public void NoPhysicalHandle_IsDistinctFromZero()
+    {
+        Assert.NotEqual(IntPtr.Zero, MonitorControl.NoPhysicalHandle);
+    }
+
+    [Fact]
+    public void PopulateActiveHandles_IncludesZeroHandleForExternalMonitorsAndSkipsInternalPanels()
+    {
+        var monitors = new List<MonitorHandle>
+        {
+            new(IntPtr.Zero, "Primary External", "ext-0"),
+            new(new IntPtr(1), "Secondary External", "ext-1"),
+            new(MonitorControl.NoPhysicalHandle, "Built-in Display", "int-0", @"DISPLAY\LEN40A9\4&123&0&UID1_0"),
+        };
+        var active = new HashSet<IntPtr> { new IntPtr(99) };
+
+        MonitorControl.PopulateActiveHandles(monitors, active);
+
+        Assert.Contains(IntPtr.Zero, active);
+        Assert.Contains(new IntPtr(1), active);
+        Assert.DoesNotContain(MonitorControl.NoPhysicalHandle, active);
+        Assert.DoesNotContain(new IntPtr(99), active);
+    }
 }
