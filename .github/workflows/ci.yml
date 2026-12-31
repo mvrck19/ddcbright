@@ -35,3 +35,10 @@ jobs:
       # benchmarks are noisy on shared CI runners, so they're local/manual
       # only (see windows/DdcBright.Benchmarks/README.md).
       - run: dotnet build windows/DdcBright.Benchmarks/DdcBright.Benchmarks.csproj -c Release
+      - name: Publish portable exe
+        run: dotnet publish windows/DdcBright/DdcBright.csproj -c Release -r win-x64 -o publish-out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ddcbright-portable-win-x64
+          path: publish-out/ddcbright.exe
+          retention-days: 14
