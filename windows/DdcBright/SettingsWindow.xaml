@@ -21,7 +21,8 @@
 
         <ui:TitleBar Grid.Row="0" Title="DDCBright Settings" />
 
-        <ScrollViewer Grid.Row="1"
+        <ScrollViewer x:Name="SettingsScrollViewer"
+                      Grid.Row="1"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled">
             <Border Background="{DynamicResource SolidBackgroundFillColorBaseBrush}" Padding="20">

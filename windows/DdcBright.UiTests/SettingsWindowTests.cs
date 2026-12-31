@@ -145,8 +145,7 @@ public class SettingsWindowTests
         var window = app.MainWindow;
 
         var toggle = window.FindFirstDescendant(cf => cf.ByAutomationId("RoomLightingEnabledToggle"))!;
-        if (toggle.Patterns.ScrollItem.IsSupported)
-            toggle.Patterns.ScrollItem.Pattern.ScrollIntoView();
+        ScrollIntoViewport(window, toggle);
 
         app.ClickUntil(toggle,
             () => window.FindFirstDescendant(cf => cf.ByAutomationId("RoomProviderTapoBtn")) is not null);
@@ -155,12 +154,37 @@ public class SettingsWindowTests
         Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("RoomLightingTestButton")));
 
         var haBtn = window.FindFirstDescendant(cf => cf.ByAutomationId("RoomProviderHaBtn"))!;
-        if (haBtn.Patterns.ScrollItem.IsSupported)
-            haBtn.Patterns.ScrollItem.Pattern.ScrollIntoView();
+        ScrollIntoViewport(window, haBtn);
 
         app.ClickUntil(haBtn,
             () => window.FindFirstDescendant(cf => cf.ByAutomationId("HaEntityBox")) is not null);
 
         Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("HaEntityBox")));
+    }
+
+    private static void ScrollIntoViewport(Window window, AutomationElement element)
+    {
+        var scrollViewer = window.FindFirstDescendant(cf => cf.ByAutomationId("SettingsScrollViewer"));
+        if (scrollViewer is null || !scrollViewer.Patterns.Scroll.IsSupported)
+            return;
+
+        var scroll = scrollViewer.Patterns.Scroll.Pattern;
+        if (!scroll.VerticallyScrollable.Value)
+            return;
+
+        scroll.SetScrollPercent(-1, 100);
+        Thread.Sleep(150);
+
+        for (var i = 0; i < 10; i++)
+        {
+            var elemRect = element.BoundingRectangle;
+            var viewRect = scrollViewer.BoundingRectangle;
+            if (elemRect.Top >= viewRect.Top && elemRect.Bottom <= viewRect.Bottom)
+                return;
+
+            var direction = elemRect.Top < viewRect.Top ? ScrollAmount.SmallDecrement : ScrollAmount.SmallIncrement;
+            scroll.Scroll(ScrollAmount.NoAmount, direction);
+            Thread.Sleep(50);
+        }
     }
 }
