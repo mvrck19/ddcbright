@@ -18,8 +18,13 @@ flyout that matches your Windows theme and gets out of your way.
 ## Features
 
 - **Flyout** — click the tray icon, drag a slider per monitor, done. Scroll over the tray icon (or hover it — the tooltip shows the current brightness %) to nudge brightness without even opening it. A small icon toolbar (Schedule, Ambient, link monitors, Settings) switches modes in one click, right from the flyout.
-- **Schedule** — dim in the evening, brighten in the morning, with an optional gradual fade instead of an instant jump. On a multi-monitor setup, each monitor fades from its own current brightness rather than snapping to match whichever one it reads first.
-- **Ambient** — samples your webcam every 30 seconds and sets brightness to match the room instead of following a fixed clock. It learns as you go: adjust brightness while Ambient is on and it remembers "at this room light, I want this" (down to 0%) and keeps running. Settings has a camera picker, a one-click "Test now" to check it's actually reading your camera, and a Reset for what it has learned.
+- **Schedule** — dim in the evening and brighten in the morning on fixed times or automatically at local sunrise and sunset (offline calculation with optional Windows location detection), with an optional gradual fade instead of an instant jump. On a multi-monitor setup, each monitor fades from its own current brightness rather than snapping to match whichever one it reads first.
+- **Ambient** — uses Windows' built-in ambient light sensor when present (or samples your webcam every 30 seconds as a fallback) and sets brightness to match the room instead of following a fixed clock. It learns as you go: adjust brightness while Ambient is on and it remembers "at this room light, I want this" (down to 0%) and keeps running. Settings has a camera picker, a one-click "Test now" to check it's actually reading your sensor or camera, and a Reset for what it has learned.
+- **Built-in laptop & external monitors** — controls external DDC/CI displays (using real EDID names) alongside built-in laptop panels via WMI, with per-monitor brightness offsets (`-50%` to `+50%`) to balance mismatched panels across linked, Schedule, and Ambient modes.
+- **Scenes & eye comfort** — one-click **Day**, **Reading**, **Night**, and **Cinema** scenes, a hybrid **Warmth** slider (`2700K–6500K`, software gamma ramp with optional hardware RGB gain), optional **sub-zero dimming** (click-through, capture-excluded overlay below 0%), and automatic fullscreen/per-app rules.
+- **Room lighting (local LAN)** — control a **TP-Link Tapo** dimmable bulb locally over KLAP v2 (tailored for the **Tapo L510E v3**, 1–100% dimming + on/off; requires enabling *Me → Third-Party Services → Third-Party Compatibility* in the Tapo app), **Home Assistant** lights (plus an optional Home Assistant lux sensor entity for Ambient mode), or **WLED** bias LED strips directly from the flyout, scenes, and Day/Night schedule. Credentials (Tapo password / HA token) are encrypted with **Windows DPAPI** (`CurrentUser`), and Ambient mode pauses briefly after lamp changes to prevent closed-loop oscillation.
+- **Local HTTP API (opt-in)** — enable the loopback-only (`127.0.0.1`) API in Settings (default port `18420`) to query or control brightness, warmth, scenes, and the room lamp from scripts or Home Assistant without administrator privileges.
+- **Global shortcuts** — optional system-wide keyboard shortcuts (defaults: `Ctrl+Alt+Up` / `Ctrl+Alt+Down` / `Ctrl+Alt+A`) to nudge brightness or toggle auto mode from anywhere.
 - **Manual takes over** — drag a slider or scroll the tray icon while Schedule is active, and it switches back to manual (Off) automatically instead of getting silently overwritten on the next tick. (In Ambient, the same adjustment teaches it instead.)
 - **Native UI** — real Mica/Acrylic, matches your Windows light/dark theme and accent color, not a repainted cross-platform toolkit window.
 - **Check for Updates** — right-click the tray icon; checks GitHub Releases and offers to open the releases page if a newer version is out.
@@ -36,14 +41,14 @@ Grab an asset from [Releases](https://github.com/mvrck19/ddcbright/releases) —
 ## Troubleshooting
 
 - Make sure your monitor supports DDC/CI and it's enabled in the monitor's OSD menu — DDC/CI access uses the OS's own display API, no extra setup needed on Windows.
-- Ambient mode not reacting? Open Settings → Ambient → **Test now** to see exactly what the camera captured, or check `%AppData%\ddcbright\ambient.log` for a per-attempt history.
+- Ambient mode not reacting? Open Settings → Ambient → **Test now** to see exactly what the sensor or camera captured, or check `%AppData%\ddcbright\ambient.log` for a per-attempt history.
 - App crashed? Check `%AppData%\ddcbright\crash.log` — every unhandled exception is written there. See [Diagnostics](#diagnostics) below.
 
 ## Testing & performance
 
 The Windows app has three layers of automated checks, all under `windows/`:
 
-- `dotnet test windows/DdcBright.Tests` — unit tests for the pure logic (schedule/fade math, the debounce collapsing behavior, ambient-light brightness mapping, and the tray-scroll hook's decision logic).
+- `dotnet test windows/DdcBright.Tests` — unit tests for the pure logic (schedule/fade math, the debounce collapsing behavior, ambient-light brightness mapping, display identity/scaling, HiDPI positioning, and the tray-scroll hook's decision logic).
 - `dotnet test windows/DdcBright.UiTests` — end-to-end tests that drive the real Settings window via FlaUI/UI Automation.
 - `dotnet run -c Release --project windows/DdcBright.Benchmarks` — [BenchmarkDotNet](https://benchmarkdotnet.org/) microbenchmarks for the hot paths, headlined by the tray-icon scroll hook's callback logic; see [`windows/DdcBright.Benchmarks/README.md`](windows/DdcBright.Benchmarks/README.md). Local/manual only — not run in CI, since statistical benchmarks need a quiet machine to mean anything.
 
@@ -60,16 +65,6 @@ Two always-on pieces, both in Release builds:
   dotnet-trace collect --process-id <pid> --providers DdcBright
   ```
   then inspect the resulting `.nettrace` via `dotnet-trace convert --format speedscope` (open in speedscope.app) or PerfView.
-
-## Testing & performance
-
-The Windows app has three layers of automated checks, all under `windows/`:
-
-- `dotnet test windows/DdcBright.Tests` — unit tests for the pure logic (schedule/fade math, the debounce collapsing behavior, ambient-light brightness mapping, and the tray-scroll hook's decision logic).
-- `dotnet test windows/DdcBright.UiTests` — end-to-end tests that drive the real Settings window via FlaUI/UI Automation.
-- `dotnet run -c Release --project windows/DdcBright.Benchmarks` — [BenchmarkDotNet](https://benchmarkdotnet.org/) microbenchmarks for the hot paths, headlined by the tray-icon scroll hook's callback logic; see [`windows/DdcBright.Benchmarks/README.md`](windows/DdcBright.Benchmarks/README.md). Local/manual only — not run in CI, since statistical benchmarks need a quiet machine to mean anything.
-
-One fix worth calling out: `TrayIconScrollHook` installs a global low-level Windows mouse hook (needed to catch scroll-over-tray-icon), which Windows serializes *all* system mouse input through — if its owning thread stalls (e.g. suspended at a debugger breakpoint), the whole desktop's mouse input can stall with it. The app now skips installing that hook whenever a debugger is attached, so an edit/rebuild/relaunch cycle in Visual Studio can't trigger it.
 
 ## Contributing
 

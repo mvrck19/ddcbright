@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using Wpf.Ui.Appearance;
 using Wpf.Ui.Controls;
@@ -11,10 +12,17 @@ namespace DdcBright;
 public partial class FlyoutWindow : FluentWindow
 {
     private const int WheelStepPercent = 5;
+    private const int WarmthWheelStepKelvin = 200;
 
     private List<MonitorHandle> _monitors = [];
     private readonly Settings _settings;
+    private readonly Debouncer _warmthDebouncer = new(TimeSpan.FromMilliseconds(80));
+    private readonly Debouncer _lampDebouncer = new(TimeSpan.FromMilliseconds(180));
     private ThemePreference _lastAppliedTheme;
+    private int _rowGeneration;
+    private bool _suppressWarmthEvent;
+    private bool _suppressLampEvent;
+    private bool _lampUserInteracted;
 
     public FlyoutWindow(Settings settings)
     {
@@ -36,23 +44,6 @@ public partial class FlyoutWindow : FluentWindow
     public void ShowNearCursor()
     {
         using var perf = Perf.Measure("flyout.open", logAlways: true);
-        // FluentWindow's chrome/backdrop setup only finalizes once the HWND
-        // exists (on Show()), so a pre-Show Measure/Arrange under-reports
-        // the real size. Show hidden, measure the real ActualWidth/Height,
-        // reposition, then reveal -- avoids both an undersized-window bug
-        // and a flash-then-jump.
-        //
-        // Re-applying theme here (not just once in the constructor) covers
-        // the flyout being shown after the user changed theme from Settings
-        // while the flyout was hidden -- its native chrome otherwise never
-        // finds out the theme changed. ApplicationThemeManager.Apply(window)
-        // only re-swaps resource dictionaries on a second call; it doesn't
-        // re-trigger the native Mica material, which is what actually
-        // produced dark-on-dark unreadable text after switching to Light --
-        // WindowBackgroundManager.UpdateBackground is WPF-UI's own explicit
-        // "re-apply the backdrop effect" call for exactly that case. Only
-        // doing this when the theme actually changed since the last show,
-        // since it's a real native/DWM call, not free to redo every open.
         if (_settings.Theme != _lastAppliedTheme)
         {
             using var _ = Perf.Measure("flyout.apply_theme", logAlways: true);
@@ -62,24 +53,16 @@ public partial class FlyoutWindow : FluentWindow
         }
         using (Perf.Measure("flyout.build_content", logAlways: true))
         {
+            _lampUserInteracted = false;
             RebuildMonitorRows();
             RefreshAutoModeUi();
         }
+        RefreshRoomLampStateInBackground();
 
         Opacity = 0;
         using (Perf.Measure("flyout.show", logAlways: true))
             Show();
 
-        // This window is constructed once and reused for the app's whole
-        // lifetime, and SizeToContent can get stuck at a previous (taller)
-        // size across repeated Show()/Hide() cycles -- e.g. after showing
-        // once with a longer status line or an extra monitor row, it may
-        // never shrink back down for a shorter one. ResizeToFitContent
-        // forces a fresh remeasure against the CURRENT content instead of
-        // whatever size the HWND already had cached -- same fix
-        // RefreshAutoModeUi uses for the equivalent in-place case, since a
-        // plain Width/Height=NaN reset here turned out to still settle
-        // ~16-39px larger than the content actually needs.
         using (Perf.Measure("flyout.layout", logAlways: true))
             ResizeToFitContent();
 
@@ -103,14 +86,9 @@ public partial class FlyoutWindow : FluentWindow
     // this directly to simulate an in-place header-icon mode toggle.
     internal void RefreshAutoModeUi()
     {
-        // Reflect the real setting on the header icons even when it was
-        // changed elsewhere (Settings window) -- setting IsChecked here
-        // doesn't fire Click, so no re-entrancy risk.
         ScheduleModeToggle.IsChecked = _settings.AutoBrightnessMode == AutoBrightnessMode.Schedule;
         AmbientModeToggle.IsChecked = _settings.AutoBrightnessMode == AutoBrightnessMode.Ambient;
 
-        // Hidden entirely when Off -- an inactive row has nothing worth
-        // glancing at, just clutter.
         var isOff = _settings.AutoBrightnessMode == AutoBrightnessMode.Off;
         AutoBrightnessSection.Visibility = isOff ? Visibility.Collapsed : Visibility.Visible;
 
@@ -118,34 +96,107 @@ public partial class FlyoutWindow : FluentWindow
         {
             AutoStatusText.Text = AutoModeStatus.GetText(_settings);
             AutoModeBadgeText.Text = _settings.AutoBrightnessMode == AutoBrightnessMode.Schedule ? "Schedule" : "Ambient";
-
-            // AccentTextFillColorPrimaryBrush, not SystemAccentColorPrimaryBrush:
-            // the latter is meant for fills (buttons, toggles), not calibrated
-            // for text-on-neutral-background contrast -- it read as barely
-            // readable for the "Settings" link before this fix.
             AutoModeBadgeText.Foreground = (Brush)FindResource("AccentTextFillColorPrimaryBrush");
         }
 
-        // Toggling AutoBrightnessSection's Visibility while the flyout is
-        // already open (header icon click, not a fresh ShowNearCursor) hits
-        // the same "SizeToContent stuck at a previous taller size" quirk
-        // ShowNearCursor works around -- without this, turning a mode back
-        // off left a blank gap where the status section used to be, because
-        // the HWND never shrank back down even though the content did.
-        // IsVisible guards this to only run while actually on screen (not
-        // during ShowNearCursor's own pre-Show setup, or --render-preview's
-        // headless content, which handle sizing themselves).
+        RefreshSceneUi();
+        RefreshWarmthUi();
+        RefreshRoomLampUi();
+
         if (IsVisible)
         {
             ResizeToFitContent();
-
-            var workArea = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)Left, (int)Top)).WorkingArea;
-            Top = workArea.Bottom - ActualHeight - 8;
+            WindowPositioning.AnchorToWorkAreaBottom(this);
         }
+    }
+
+    private void RefreshSceneUi()
+    {
+        var active = _settings.ActiveSceneId;
+        SetChecked(SceneDayBtn, active, "day");
+        SetChecked(SceneReadingBtn, active, "reading");
+        SetChecked(SceneNightBtn, active, "night");
+        SetChecked(SceneCinemaBtn, active, "cinema");
+    }
+
+    private static void SetChecked(ToggleButton button, string? activeId, string sceneId) =>
+        button.IsChecked = string.Equals(activeId, sceneId, StringComparison.OrdinalIgnoreCase);
+
+    private void RefreshWarmthUi()
+    {
+        var kelvin = Math.Clamp(_settings.ManualColorTempKelvin, DisplayGamma.MinColorTempKelvin, DisplayGamma.NeutralColorTempKelvin);
+        _suppressWarmthEvent = true;
+        WarmthSlider.Value = kelvin;
+        WarmthValueLabel.Text = $"{kelvin}K";
+        _suppressWarmthEvent = false;
+    }
+
+    private void RefreshRoomLampUi()
+    {
+        if (!_settings.RoomLightingEnabled)
+        {
+            RoomLampRow.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        RoomLampRow.Visibility = Visibility.Visible;
+        var controller = ((App)System.Windows.Application.Current).RoomLighting;
+        var state = controller?.LastKnownState;
+        ApplyRoomLampUiState(state?.On == true ? state.BrightnessPercent : 0, controller?.LastError);
+    }
+
+    private void ApplyRoomLampUiState(int percent, string? error)
+    {
+        var clamped = Math.Clamp(percent, 0, 100);
+        _suppressLampEvent = true;
+        RoomLampSlider.Value = clamped;
+        RoomLampPowerToggle.IsChecked = clamped > 0;
+        RoomLampValueLabel.Text = clamped > 0 ? $"{clamped}%" : "Off";
+        _suppressLampEvent = false;
+
+        if (string.IsNullOrEmpty(error))
+        {
+            RoomLampWarningIcon.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            RoomLampWarningIcon.Visibility = Visibility.Visible;
+            RoomLampWarningIcon.ToolTip = error;
+        }
+    }
+
+    private void RefreshRoomLampStateInBackground()
+    {
+        if (!_settings.RoomLightingEnabled)
+            return;
+
+        var controller = ((App)System.Windows.Application.Current).RoomLighting;
+        if (controller is null)
+            return;
+
+        var generation = _rowGeneration;
+        _ = Task.Run(() => controller.GetStateAsync()).ContinueWith(t =>
+        {
+            if (!t.IsCompletedSuccessfully)
+                return;
+
+            var result = t.Result;
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                if (_lampUserInteracted || generation != _rowGeneration || !_settings.RoomLightingEnabled)
+                    return;
+
+                if (result.Success && result.State is { } state)
+                    ApplyRoomLampUiState(state.On ? state.BrightnessPercent : 0, null);
+                else if (!result.Success)
+                    ApplyRoomLampUiState((int)RoomLampSlider.Value, result.Message);
+            });
+        }, TaskScheduler.Default);
     }
 
     private void RebuildMonitorRows()
     {
+        _rowGeneration++;
         MonitorRowsPanel.Children.Clear();
         _monitors = MonitorControl.GetMonitors();
 
@@ -164,32 +215,48 @@ public partial class FlyoutWindow : FluentWindow
             return;
         }
 
+        var minBrightness = _settings.AllowSubZeroDimming ? DimOverlayManager.MinSubZeroBrightness : 0;
+        var controller = ((App)System.Windows.Application.Current).DisplayController;
+
         if (_settings.SyncMonitors && _monitors.Count > 1)
         {
-            var brightness = MonitorControl.TryGetLastKnownBrightness(_monitors[0].Description, out var cached) ? cached : 50;
-            MonitorRowsPanel.Children.Add(BuildMonitorRow("All Monitors", brightness, value =>
+            var firstMonitor = _monitors[0];
+            var firstOffset = _settings.GetMonitorOffset(firstMonitor.DeviceId);
+            var brightness = MonitorControl.TryGetLastKnownBrightness(firstMonitor, out var cached)
+                ? Math.Clamp(cached - firstOffset, minBrightness, 100)
+                : 50;
+            MonitorRowsPanel.Children.Add(BuildMonitorRow("All Monitors", brightness, minBrightness, value =>
             {
-                // Attempt every monitor regardless of earlier failures (no
-                // short-circuiting), but still report if any of them failed.
                 var success = true;
                 foreach (var monitor in _monitors)
-                    success &= MonitorControl.SetBrightness(monitor, value);
+                {
+                    var effective = _settings.GetEffectiveBrightness(monitor.DeviceId, value, _settings.AllowSubZeroDimming);
+                    success &= controller is not null
+                        ? controller.SetMonitorBrightness(monitor, effective, _settings.AllowSubZeroDimming)
+                        : MonitorControl.SetBrightness(monitor, effective);
+                }
                 return success;
-            }, () => MonitorControl.GetBrightness(_monitors[0])));
+            }, () => MonitorControl.GetBrightness(firstMonitor) is { } raw
+                ? Math.Clamp(raw - _settings.GetMonitorOffset(firstMonitor.DeviceId), minBrightness, 100)
+                : null));
             return;
         }
 
         foreach (var monitor in _monitors)
         {
             var name = string.IsNullOrWhiteSpace(monitor.Description) ? "Monitor" : monitor.Description;
-            var brightness = MonitorControl.TryGetLastKnownBrightness(monitor.Description, out var cached) ? cached : 50;
-            MonitorRowsPanel.Children.Add(BuildMonitorRow(name, brightness,
-                value => MonitorControl.SetBrightness(monitor, value),
+            var brightness = MonitorControl.TryGetLastKnownBrightness(monitor, out var cached)
+                ? Math.Clamp(cached, minBrightness, 100)
+                : 50;
+            MonitorRowsPanel.Children.Add(BuildMonitorRow(name, brightness, minBrightness,
+                value => controller is not null
+                    ? controller.SetMonitorBrightness(monitor, value, _settings.AllowSubZeroDimming)
+                    : MonitorControl.SetBrightness(monitor, value),
                 () => MonitorControl.GetBrightness(monitor)));
         }
     }
 
-    private FrameworkElement BuildMonitorRow(string name, int brightness, Func<int, bool> onChanged, Func<int?> readFresh)
+    private FrameworkElement BuildMonitorRow(string name, int brightness, int minBrightness, Func<int, bool> onChanged, Func<int?> readFresh)
     {
         var secondaryBrush = (Brush)FindResource("TextFillColorSecondaryBrush");
 
@@ -222,46 +289,51 @@ public partial class FlyoutWindow : FluentWindow
 
         var slider = new Slider
         {
-            Minimum = 0,
+            Minimum = minBrightness,
             Maximum = 100,
             Value = brightness,
             VerticalAlignment = VerticalAlignment.Center,
         };
         Grid.SetColumn(slider, 0);
 
-        // onChanged() is a real DDC/CI hardware write (dxva2.dll -> the
-        // monitor's I2C bus), often tens to hundreds of ms. Dragging the
-        // slider fires ValueChanged on every pixel of movement, so calling
-        // it inline here blocked the UI thread and made the drag itself
-        // stutter -- the same class of problem the tray scroll wheel
-        // already solved with a trailing-edge debounce (see App.xaml.cs).
-        // Mirroring that: only the label/tray-tooltip/mode-exit UI updates
-        // happen live per tick; the actual hardware write is deferred to a
-        // thread-pool thread and collapses a fast drag into one call after
-        // it settles.
+        var generation = _rowGeneration;
+        var userInteracted = false;
         var writeDebouncer = new Debouncer(TimeSpan.FromMilliseconds(80));
         var syncingFromHardware = false;
         slider.ValueChanged += (_, e) =>
         {
-            // A fresh hardware read correcting the slider (below) isn't a
-            // user change: update the label only, don't exit auto mode or
-            // write the value straight back to the monitor.
             if (syncingFromHardware)
             {
                 percentLabel.Text = $"{(int)e.NewValue}%";
                 return;
             }
+            userInteracted = true;
             var value = (int)e.NewValue;
             percentLabel.Text = $"{value}%";
             var app = (App)System.Windows.Application.Current;
-            app.OnManualBrightnessChange(value);
-            app.UpdateTrayTooltip(value);
-            RefreshAutoModeUi();
+            app.NotifyBrightnessUpdated(value);
+
+            var isAmbient = _settings.AutoBrightnessMode == AutoBrightnessMode.Ambient;
+            if (!isAmbient)
+            {
+                app.OnManualBrightnessChange(value);
+                RefreshAutoModeUi();
+            }
 
             writeDebouncer.Trigger(() =>
             {
+                if (isAmbient)
+                {
+                    app.OnManualBrightnessChange(value);
+                    _ = Dispatcher.BeginInvoke(RefreshAutoModeUi);
+                }
+
                 var success = onChanged(value);
-                Dispatcher.Invoke(() => warningIcon.Visibility = success ? Visibility.Collapsed : Visibility.Visible);
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    if (generation == _rowGeneration)
+                        warningIcon.Visibility = success ? Visibility.Collapsed : Visibility.Visible;
+                });
             });
         };
 
@@ -273,21 +345,15 @@ public partial class FlyoutWindow : FluentWindow
         sliderRow.Children.Add(slider);
         sliderRow.Children.Add(percentPanel);
 
-        // The row above rendered instantly from the last known value so
-        // opening the flyout doesn't block on hardware. Confirm it against
-        // the real monitor in the background and correct the slider if it
-        // drifted (brightness changed via the monitor's own physical
-        // buttons since we last saw it, for instance).
         Task.Run(readFresh).ContinueWith(t =>
         {
-            // slider.Value is UI-thread-only -- the compare has to happen
-            // inside the dispatcher call, not here on the thread pool.
-            if (t.Result is int fresh)
-                Dispatcher.BeginInvoke(() =>
+            if (t.IsCompletedSuccessfully && t.Result is int fresh)
+                _ = Dispatcher.BeginInvoke(() =>
                 {
-                    if (fresh == (int)slider.Value) return;
+                    if (userInteracted || generation != _rowGeneration || fresh == (int)slider.Value)
+                        return;
                     syncingFromHardware = true;
-                    slider.Value = fresh;
+                    slider.Value = Math.Clamp(fresh, minBrightness, 100);
                     syncingFromHardware = false;
                 });
         }, TaskScheduler.Default);
@@ -296,8 +362,6 @@ public partial class FlyoutWindow : FluentWindow
         row.Children.Add(header);
         row.Children.Add(sliderRow);
 
-        // Scroll to adjust while hovering anywhere over the row, not just
-        // the slider thumb itself.
         row.PreviewMouseWheel += (_, e) =>
         {
             slider.Value = Math.Clamp(slider.Value + Math.Sign(e.Delta) * WheelStepPercent, slider.Minimum, slider.Maximum);
@@ -307,11 +371,129 @@ public partial class FlyoutWindow : FluentWindow
         return row;
     }
 
+    private void WarmthSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_suppressWarmthEvent)
+            return;
+
+        var kelvin = ((int)Math.Round(e.NewValue / 50.0)) * 50;
+        WarmthValueLabel.Text = $"{kelvin}K";
+        RefreshSceneUi();
+
+        _warmthDebouncer.Trigger(() =>
+        {
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                ((App)System.Windows.Application.Current).ApplyManualColorTemp(kelvin);
+                RefreshSceneUi();
+            });
+        });
+    }
+
+    private void WarmthRow_PreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
+    {
+        WarmthSlider.Value = Math.Clamp(
+            WarmthSlider.Value + Math.Sign(e.Delta) * WarmthWheelStepKelvin,
+            WarmthSlider.Minimum,
+            WarmthSlider.Maximum);
+        e.Handled = true;
+    }
+
+    private void RoomLampSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_suppressLampEvent)
+            return;
+
+        _lampUserInteracted = true;
+        var percent = Math.Clamp((int)Math.Round(e.NewValue), 0, 100);
+        RoomLampValueLabel.Text = percent > 0 ? $"{percent}%" : "Off";
+        _suppressLampEvent = true;
+        RoomLampPowerToggle.IsChecked = percent > 0;
+        _suppressLampEvent = false;
+        RefreshSceneUi();
+
+        var generation = _rowGeneration;
+        _lampDebouncer.Trigger(() => DispatchRoomLampState(percent > 0, percent, generation));
+    }
+
+    private void RoomLampPowerToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_suppressLampEvent)
+            return;
+
+        _lampUserInteracted = true;
+        var app = (App)System.Windows.Application.Current;
+        var turnOn = RoomLampPowerToggle.IsChecked == true;
+        var targetPercent = turnOn ? (app.RoomLighting?.LastNonZeroBrightness ?? 50) : 0;
+
+        _suppressLampEvent = true;
+        RoomLampSlider.Value = targetPercent;
+        RoomLampValueLabel.Text = targetPercent > 0 ? $"{targetPercent}%" : "Off";
+        _suppressLampEvent = false;
+
+        var generation = _rowGeneration;
+        _ = Task.Run(() => DispatchRoomLampState(turnOn, targetPercent, generation));
+    }
+
+    private void RoomLampRow_PreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
+    {
+        RoomLampSlider.Value = Math.Clamp(
+            RoomLampSlider.Value + Math.Sign(e.Delta) * WheelStepPercent,
+            RoomLampSlider.Minimum,
+            RoomLampSlider.Maximum);
+        e.Handled = true;
+    }
+
+    private void DispatchRoomLampState(bool on, int percent, int generation)
+    {
+        _ = Dispatcher.BeginInvoke(async () =>
+        {
+            var app = (App)System.Windows.Application.Current;
+            var result = await app.ApplyManualLampStateAsync(on, percent);
+            if (generation != _rowGeneration)
+                return;
+
+            if (result.Success)
+            {
+                RoomLampWarningIcon.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                RoomLampWarningIcon.Visibility = Visibility.Visible;
+                RoomLampWarningIcon.ToolTip = result.Message;
+            }
+            RefreshSceneUi();
+        });
+    }
+
+    private void SceneDayBtn_Click(object sender, RoutedEventArgs e) => ApplySceneById("day");
+    private void SceneReadingBtn_Click(object sender, RoutedEventArgs e) => ApplySceneById("reading");
+    private void SceneNightBtn_Click(object sender, RoutedEventArgs e) => ApplySceneById("night");
+    private void SceneCinemaBtn_Click(object sender, RoutedEventArgs e) => ApplySceneById("cinema");
+
+    private void ApplySceneById(string sceneId)
+    {
+        var scene = LightingScenes.FindById(sceneId);
+        if (scene is null)
+            return;
+
+        ((App)System.Windows.Application.Current).ApplyScene(scene);
+        RebuildMonitorRows();
+        RefreshAutoModeUi();
+        if (_settings.RoomLightingEnabled && _settings.RoomLightingApplyWithScenes && scene.DefaultLampBrightness is { } lampPct)
+            ApplyRoomLampUiState(lampPct, null);
+    }
+
     private void LinkMonitorsToggle_Click(object sender, RoutedEventArgs e)
     {
         _settings.SyncMonitors = LinkMonitorsToggle.IsChecked == true;
         _settings.Save();
         RebuildMonitorRows();
+        if (IsVisible)
+        {
+            ResizeToFitContent();
+            WindowPositioning.AnchorToWorkAreaBottom(this);
+        }
     }
 
     private void SettingsButton_Click(object sender, RoutedEventArgs e)
@@ -320,12 +502,10 @@ public partial class FlyoutWindow : FluentWindow
     private void ScheduleModeToggle_Click(object sender, RoutedEventArgs e) => SetAutoBrightnessMode(AutoBrightnessMode.Schedule);
     private void AmbientModeToggle_Click(object sender, RoutedEventArgs e) => SetAutoBrightnessMode(AutoBrightnessMode.Ambient);
 
-    // Clicking the already-active mode's icon turns it back off -- these two
-    // icons plus "neither pressed" cover all three AutoBrightnessMode values
-    // without a dedicated Off icon.
     private void SetAutoBrightnessMode(AutoBrightnessMode mode)
     {
         _settings.AutoBrightnessMode = _settings.AutoBrightnessMode == mode ? AutoBrightnessMode.Off : mode;
+        _settings.ActiveSceneId = null;
         _settings.Save();
         ((App)System.Windows.Application.Current).ApplyAutoBrightnessMode();
         RefreshAutoModeUi();

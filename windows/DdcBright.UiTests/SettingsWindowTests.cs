@@ -1,3 +1,4 @@
+using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
 using FlaUI.Core.Tools;
 
@@ -86,5 +87,80 @@ public class SettingsWindowTests
         app.ClickUntil(offBtn, () => offBtn.Patterns.Toggle.Pattern.ToggleState.Value == ToggleState.On);
 
         Assert.Equal(ToggleState.On, offBtn.Patterns.Toggle.Pattern.ToggleState.Value);
+    }
+
+    [Fact]
+    public void SwitchingToSolarSchedule_ShowsLocationInputs()
+    {
+        using var app = DdcBrightApp.Launch("--ui-test-settings");
+        var window = app.MainWindow;
+
+        var scheduleBtn = window.FindFirstDescendant(cf => cf.ByAutomationId("AutoScheduleBtn"))!;
+        app.ClickUntil(scheduleBtn,
+            () => window.FindFirstDescendant(cf => cf.ByAutomationId("ScheduleTimingSolarBtn")) is not null);
+
+        var solarBtn = window.FindFirstDescendant(cf => cf.ByAutomationId("ScheduleTimingSolarBtn"))!;
+        app.ClickUntil(solarBtn,
+            () => window.FindFirstDescendant(cf => cf.ByAutomationId("SolarLatBox")) is not null);
+
+        Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("SolarLonBox")));
+        Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("SolarDetectButton")));
+    }
+
+    [Fact]
+    public void EnablingHotkeys_ShowsShortcutButtons()
+    {
+        using var app = DdcBrightApp.Launch("--ui-test-settings");
+        var window = app.MainWindow;
+
+        var toggle = window.FindFirstDescendant(cf => cf.ByAutomationId("HotkeysEnabledToggle"))!;
+        app.ClickUntil(toggle,
+            () => window.FindFirstDescendant(cf => cf.ByAutomationId("HotkeyUpButton")) is not null);
+
+        Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("HotkeyDownButton")));
+        Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("HotkeyToggleAutoButton")));
+    }
+
+    [Fact]
+    public void AddingAppRule_AppearsInRulesList()
+    {
+        using var app = DdcBrightApp.Launch("--ui-test-settings");
+        var window = app.MainWindow;
+
+        var processBox = window.FindFirstDescendant(cf => cf.ByAutomationId("AppRuleProcessBox"))!;
+        processBox.Focus();
+        processBox.AsTextBox().Text = "photoshop";
+
+        var addBtn = window.FindFirstDescendant(cf => cf.ByAutomationId("AppRuleAddButton"))!;
+        app.ClickUntil(addBtn,
+            () => window.FindFirstDescendant(cf => cf.ByAutomationId("RemoveAppRule_photoshop")) is not null);
+
+        Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("RemoveAppRule_photoshop")));
+    }
+
+    [Fact]
+    public void EnablingRoomLighting_ShowsProviderAndConfigControls()
+    {
+        using var app = DdcBrightApp.Launch("--ui-test-settings");
+        var window = app.MainWindow;
+
+        var toggle = window.FindFirstDescendant(cf => cf.ByAutomationId("RoomLightingEnabledToggle"))!;
+        if (toggle.Patterns.ScrollItem.IsSupported)
+            toggle.Patterns.ScrollItem.Pattern.ScrollIntoView();
+
+        app.ClickUntil(toggle,
+            () => window.FindFirstDescendant(cf => cf.ByAutomationId("RoomProviderTapoBtn")) is not null);
+
+        Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("TapoHostBox")));
+        Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("RoomLightingTestButton")));
+
+        var haBtn = window.FindFirstDescendant(cf => cf.ByAutomationId("RoomProviderHaBtn"))!;
+        if (haBtn.Patterns.ScrollItem.IsSupported)
+            haBtn.Patterns.ScrollItem.Pattern.ScrollIntoView();
+
+        app.ClickUntil(haBtn,
+            () => window.FindFirstDescendant(cf => cf.ByAutomationId("HaEntityBox")) is not null);
+
+        Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("HaEntityBox")));
     }
 }

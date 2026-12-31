@@ -17,10 +17,7 @@
 
         <!-- Compact icon toolbar: utility/mode controls, not brightness
              content itself, so they all share one row in the top-right
-             corner instead of each claiming a full-width row of their own
-             (Settings and Link monitors used to). Schedule/Ambient here are
-             a deliberate exception to the old "mode switch stays in
-             Settings only" rule; see AutoModeBadgeText's comment below. -->
+             corner instead of each claiming a full-width row of their own. -->
         <Grid Margin="0,0,0,8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
@@ -59,7 +56,107 @@
             </StackPanel>
         </Grid>
 
+        <!-- One-click lighting scenes -->
+        <Border Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                CornerRadius="6"
+                Padding="2"
+                Margin="0,0,0,12">
+            <UniformGrid Rows="1" Columns="4">
+                <ToggleButton x:Name="SceneDayBtn" Content="Day" FontSize="11.5" Padding="0,5" Style="{StaticResource SegmentToggleStyle}" Click="SceneDayBtn_Click" />
+                <ToggleButton x:Name="SceneReadingBtn" Content="Reading" FontSize="11.5" Padding="0,5" Style="{StaticResource SegmentToggleStyle}" Click="SceneReadingBtn_Click" />
+                <ToggleButton x:Name="SceneNightBtn" Content="Night" FontSize="11.5" Padding="0,5" Style="{StaticResource SegmentToggleStyle}" Click="SceneNightBtn_Click" />
+                <ToggleButton x:Name="SceneCinemaBtn" Content="Cinema" FontSize="11.5" Padding="0,5" Style="{StaticResource SegmentToggleStyle}" Click="SceneCinemaBtn_Click" />
+            </UniformGrid>
+        </Border>
+
         <StackPanel x:Name="MonitorRowsPanel" />
+
+        <!-- Color temperature / warmth control -->
+        <StackPanel x:Name="WarmthRow"
+                    Margin="0,0,0,12"
+                    Background="Transparent"
+                    PreviewMouseWheel="WarmthRow_PreviewMouseWheel">
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                <ui:SymbolIcon Symbol="WeatherSunny24" FontSize="14" Margin="0,0,6,0" VerticalAlignment="Center" />
+                <TextBlock Text="Warmth" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+            </StackPanel>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Slider x:Name="WarmthSlider"
+                        Grid.Column="0"
+                        Minimum="2700"
+                        Maximum="6500"
+                        SmallChange="100"
+                        LargeChange="400"
+                        VerticalAlignment="Center"
+                        ValueChanged="WarmthSlider_ValueChanged" />
+                <TextBlock x:Name="WarmthValueLabel"
+                           Grid.Column="1"
+                           FontSize="12.5"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                           VerticalAlignment="Center"
+                           Margin="10,0,0,0"
+                           MinWidth="42"
+                           TextAlignment="Right" />
+            </Grid>
+        </StackPanel>
+
+        <!-- Smart room lamp control (shown only when Room lighting is enabled) -->
+        <StackPanel x:Name="RoomLampRow"
+                    Margin="0,0,0,12"
+                    Visibility="Collapsed"
+                    Background="Transparent"
+                    PreviewMouseWheel="RoomLampRow_PreviewMouseWheel">
+            <Grid Margin="0,0,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <ui:SymbolIcon Symbol="Lightbulb24" FontSize="14" Margin="0,0,6,0" VerticalAlignment="Center" />
+                    <TextBlock Text="Room lamp" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </StackPanel>
+                <ToggleButton x:Name="RoomLampPowerToggle"
+                              Grid.Column="1"
+                              Style="{StaticResource PillToggleStyle}"
+                              VerticalAlignment="Center"
+                              ToolTip="Turn room lamp on or off"
+                              Click="RoomLampPowerToggle_Click" />
+            </Grid>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Slider x:Name="RoomLampSlider"
+                        Grid.Column="0"
+                        Minimum="0"
+                        Maximum="100"
+                        SmallChange="5"
+                        LargeChange="10"
+                        VerticalAlignment="Center"
+                        ValueChanged="RoomLampSlider_ValueChanged" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="10,0,0,0">
+                    <TextBlock x:Name="RoomLampValueLabel"
+                               FontSize="12.5"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Center"
+                               MinWidth="42"
+                               TextAlignment="Right" />
+                    <TextBlock x:Name="RoomLampWarningIcon"
+                               Text="&#9888;"
+                               FontSize="12"
+                               Margin="6,0,0,0"
+                               VerticalAlignment="Center"
+                               Foreground="OrangeRed"
+                               Visibility="Collapsed"
+                               ToolTip="Could not reach the room lamp." />
+                </StackPanel>
+            </Grid>
+        </StackPanel>
 
         <!-- Hidden entirely when Off: an inactive-auto-brightness row has
              nothing to glance at, just clutter, so this section only earns
@@ -74,11 +171,6 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock Grid.Column="0" Text="Auto-brightness" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
-                <!-- Read-only status, not a control: stays a plain label rather
-                     than a second way to switch modes. The header's Schedule/
-                     Ambient icons are the actual quick control now: bigger,
-                     clearly iconified targets, less prone to a stray-click
-                     snap than this small badge would be. -->
                 <TextBlock Grid.Column="1" x:Name="AutoModeBadgeText" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
             </Grid>
             <TextBlock x:Name="AutoStatusText"
