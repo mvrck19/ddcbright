@@ -12,16 +12,29 @@ public partial class App : System.Windows.Application
     private const int TrayScrollStepPercent = 5;
     private const string ReleasesUrl = "https://github.com/mvrck19/ddcbright/releases";
     private static readonly HttpClient UpdateHttpClient = new();
+    private static readonly IReadOnlyDictionary<HotkeyAction, bool> EmptyHotkeyStatus = new Dictionary<HotkeyAction, bool>();
 
     private Mutex? _singleInstanceMutex;
     private System.Windows.Forms.NotifyIcon? _trayIcon;
     private TrayIconScrollHook? _trayScrollHook;
+    private GlobalHotkeyManager? _hotkeys;
     private readonly Debouncer _trayScrollDebouncer = new(TimeSpan.FromMilliseconds(80));
     private readonly Debouncer _calibrationSaveDebouncer = new(TimeSpan.FromMilliseconds(500));
+    private readonly Debouncer _colorTempSaveDebouncer = new(TimeSpan.FromMilliseconds(300));
     private int? _trayBrightnessEstimate;
+    private int _currentColorTempKelvin = DisplayGamma.NeutralColorTempKelvin;
+    private AppRuleMatch? _activeRuleOverride;
+    private int? _savedBrightnessBeforeRule;
+    private int? _savedColorTempBeforeRule;
+    private LampState? _savedLampStateBeforeRule;
+    private AutoBrightnessMode _lastActiveAutoMode = AutoBrightnessMode.Schedule;
     private FlyoutWindow? _flyout;
     private SettingsWindow? _settingsWindow;
     private Settings? _settings;
+    private DisplayController? _displayController;
+    private AppRulesWatcher? _appRulesWatcher;
+    private RoomLightingController? _roomLighting;
+    private LocalApiServer? _localApiServer;
     private BrightnessScheduler? _scheduler;
     private AmbientLightSensor? _ambientSensor;
 
@@ -77,7 +90,12 @@ public partial class App : System.Windows.Application
             _settings = new Settings();
             _scheduler = new BrightnessScheduler(_settings);
             _ambientSensor = new AmbientLightSensor(_settings);
-            _settingsWindow = new SettingsWindow(_settings);
+            _settingsWindow = new SettingsWindow(_settings)
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = 40,
+                Top = 10,
+            };
             _settingsWindow.Show();
             return;
         }
@@ -122,13 +140,39 @@ public partial class App : System.Windows.Application
         // Reconciled on every startup, not just when the Settings toggle is
         // clicked -- also cleans up the Run key for anyone who had it
         // registered under an older version (always-on) and then turns it off.
-        if (_settings.LaunchAtStartup) Autostart.Register(); else Autostart.Unregister();
+        // Skip during isolated test runs (DDCBRIGHT_SETTINGS_PATH set).
+        if (Environment.GetEnvironmentVariable("DDCBRIGHT_SETTINGS_PATH") is null)
+        {
+            if (_settings.LaunchAtStartup) Autostart.Register(); else Autostart.Unregister();
+        }
 
-        _scheduler = new BrightnessScheduler(_settings);
-        _ambientSensor = new AmbientLightSensor(_settings);
+        _displayController = new DisplayController();
+        _roomLighting = new RoomLightingController(_settings);
+        _currentColorTempKelvin = _settings.ManualColorTempKelvin;
+        _scheduler = new BrightnessScheduler(
+            _settings,
+            percent => NotifyBrightnessUpdated(percent),
+            _displayController,
+            onLampBrightnessApplied: lampPct => _ = _roomLighting.SetBrightnessPercentAsync(lampPct));
+        _ambientSensor = new AmbientLightSensor(
+            _settings,
+            percent => NotifyBrightnessUpdated(percent),
+            _displayController,
+            externalLuxReader: ct => _roomLighting.ReadExternalLuxAsync(ct),
+            isInLampCooldown: () => _roomLighting.IsWithinAmbientCooldown());
+        if (_settings.AutoBrightnessMode != AutoBrightnessMode.Off)
+            _lastActiveAutoMode = _settings.AutoBrightnessMode;
         ApplyAutoBrightnessMode();
 
+        _localApiServer = new LocalApiServer(new AppLocalApiHandler(this));
+        ApplyLocalApiSettings();
+
+        _appRulesWatcher = new AppRulesWatcher(_settings, OnAppRuleMatchChanged);
+        _appRulesWatcher.RefreshSubscription();
+
         _flyout = new FlyoutWindow(_settings);
+        _hotkeys = new GlobalHotkeyManager(OnHotkeyPressed);
+        _ = ApplyHotkeys();
 
         using var iconStream = System.Reflection.Assembly.GetExecutingAssembly()
             .GetManifestResourceStream("sun.ico")!;
@@ -183,28 +227,36 @@ public partial class App : System.Windows.Application
         {
             // BeginInvoke, not Invoke: the hook runs on its own thread and
             // must return immediately even while the UI thread is busy.
-            _trayScrollHook = new TrayIconScrollHook(_trayIcon, direction => Dispatcher.BeginInvoke(() =>
-            {
-                if (_trayBrightnessEstimate is not { } current) return; // startup read hasn't landed yet
-                var target = Math.Clamp(current + direction * TrayScrollStepPercent, 0, 100);
-                _trayBrightnessEstimate = target;
-                UpdateTrayTooltip(target);
-                _trayScrollDebouncer.Trigger(() =>
-                {
-                    OnManualBrightnessChange(target);
-                    SetAllMonitorsBrightness(target);
-                });
-            }));
+            _trayScrollHook = new TrayIconScrollHook(_trayIcon, direction => Dispatcher.BeginInvoke(() => NudgeBrightness(direction)));
         }
 
-        // Seed the estimate once, off the UI thread, so the very first
-        // hook invocation above doesn't have to block on a DDC/CI read.
+        // Seed the estimate and warm LastKnown/LastKnownMax caches for every
+        // monitor once, off the UI thread, so the very first hook invocation
+        // and flyout open don't have to block on DDC/CI reads. Then warm VCP
+        // capabilities (slow over I2C) and apply any saved color temperature.
         Task.Run(() =>
         {
             var monitors = MonitorControl.GetMonitors();
-            var estimate = monitors.Count > 0 ? MonitorControl.GetBrightness(monitors[0]) ?? 50 : 50;
-            _trayBrightnessEstimate = estimate;
-            UpdateTrayTooltip(estimate);
+            int? firstReading = null;
+            for (var i = 0; i < monitors.Count; i++)
+            {
+                var reading = MonitorControl.GetBrightness(monitors[i]);
+                if (i == 0)
+                    firstReading = reading;
+            }
+            NotifyBrightnessUpdated(firstReading ?? 50, onlyIfUnset: true);
+
+            foreach (var monitor in monitors)
+            {
+                if (!monitor.IsInternal)
+                    _ = MonitorControl.GetCapabilities(monitor);
+            }
+
+            if (_settings.ManualColorTempKelvin < DisplayGamma.NeutralColorTempKelvin
+                && _settings.AutoBrightnessMode != AutoBrightnessMode.Schedule)
+            {
+                _displayController.SetAllMonitorsColorTemp(_settings, _settings.ManualColorTempKelvin);
+            }
         });
 
         // Debug affordance: `ddcbright.exe --show` opens the flyout
@@ -281,7 +333,10 @@ public partial class App : System.Windows.Application
         _scheduler?.Stop();
         _ambientSensor?.Stop();
 
-        switch (_settings!.AutoBrightnessMode)
+        if (_settings!.AutoBrightnessMode != AutoBrightnessMode.Off)
+            _lastActiveAutoMode = _settings.AutoBrightnessMode;
+
+        switch (_settings.AutoBrightnessMode)
         {
             case AutoBrightnessMode.Schedule:
                 _scheduler!.Start();
@@ -290,6 +345,232 @@ public partial class App : System.Windows.Application
                 _ambientSensor!.Start();
                 break;
         }
+    }
+
+    internal DisplayController? DisplayController => _displayController;
+    internal RoomLightingController? RoomLighting => _roomLighting;
+    internal LocalApiServer? LocalApi => _localApiServer;
+
+    internal IReadOnlyDictionary<HotkeyAction, bool> HotkeyRegistrationStatus =>
+        _hotkeys?.RegistrationStatus ?? EmptyHotkeyStatus;
+
+    internal IReadOnlyDictionary<HotkeyAction, bool> ApplyHotkeys() =>
+        _hotkeys is null ? EmptyHotkeyStatus : _hotkeys.RegisterAll(_settings!);
+
+    internal void SuspendHotkeys() => _hotkeys?.UnregisterAll();
+
+    internal void NotifyScheduleSettingsChanged(bool forceReapply = false) =>
+        _scheduler?.NotifySettingsChanged(forceReapply);
+
+    internal void RefreshAppRulesWatcher() => _appRulesWatcher?.RefreshSubscription();
+
+    internal void OnRoomLightingSettingsChanged()
+    {
+        _roomLighting?.InvalidateClient();
+        if (_settings?.AutoBrightnessMode == AutoBrightnessMode.Schedule)
+            _scheduler?.NotifySettingsChanged(forceReapply: true);
+    }
+
+    internal void ApplyLocalApiSettings()
+    {
+        if (_localApiServer is null || _settings is null)
+            return;
+
+        if (_settings.LocalApiEnabled)
+            _ = _localApiServer.Start(_settings.LocalApiPort);
+        else
+            _localApiServer.Stop();
+    }
+
+    internal Task<LampStatusResult> ApplyManualLampStateAsync(bool on, int brightness)
+    {
+        if (_roomLighting is null || _settings is null)
+            return Task.FromResult(new LampStatusResult(false, null, "Room lighting is unavailable."));
+
+        if (_settings.ActiveSceneId is not null)
+        {
+            _settings.ActiveSceneId = null;
+            _calibrationSaveDebouncer.Trigger(_settings.Save);
+        }
+
+        return _roomLighting.SetStateAsync(on, brightness);
+    }
+
+    internal void ApplyScene(LightingScene scene)
+    {
+        _settings!.ActiveSceneId = scene.Id;
+        _settings.AutoBrightnessMode = AutoBrightnessMode.Off;
+        _settings.ManualColorTempKelvin = scene.ColorTempKelvin;
+        _settings.Save();
+        ApplyAutoBrightnessMode();
+
+        _currentColorTempKelvin = scene.ColorTempKelvin;
+        NotifyBrightnessUpdated(scene.Brightness);
+
+        if (_displayController is not null)
+        {
+            _ = Task.Run(() =>
+            {
+                _displayController.SetAllMonitorsBrightness(_settings, scene.Brightness);
+                _displayController.SetAllMonitorsColorTemp(_settings, scene.ColorTempKelvin);
+            });
+        }
+
+        if (_settings.RoomLightingEnabled
+            && _settings.RoomLightingApplyWithScenes
+            && scene.DefaultLampBrightness is { } lampPercent
+            && _roomLighting is not null)
+        {
+            _ = _roomLighting.SetBrightnessPercentAsync(lampPercent);
+        }
+    }
+
+    internal void ApplyManualColorTemp(int kelvin)
+    {
+        var clamped = Math.Clamp(kelvin, DisplayGamma.MinColorTempKelvin, DisplayGamma.NeutralColorTempKelvin);
+        _settings!.ManualColorTempKelvin = clamped;
+        _settings.ActiveSceneId = null;
+        _currentColorTempKelvin = clamped;
+        _colorTempSaveDebouncer.Trigger(_settings.Save);
+
+        if (_displayController is not null)
+            _ = Task.Run(() => _displayController.SetAllMonitorsColorTemp(_settings, clamped));
+    }
+
+    internal void OnSubZeroSettingChanged()
+    {
+        if (!_settings!.AllowSubZeroDimming)
+        {
+            _displayController?.ClearOverlays();
+            if (_trayBrightnessEstimate is < 0)
+                NotifyBrightnessUpdated(0);
+        }
+    }
+
+    internal void OnColorTempBackendChanged()
+    {
+        if (_displayController is null)
+            return;
+
+        var kelvin = _currentColorTempKelvin;
+        _ = Task.Run(() => _displayController.SetAllMonitorsColorTemp(_settings!, kelvin));
+    }
+
+    private void OnAppRuleMatchChanged(AppRuleMatch? match)
+    {
+        if (_displayController is null || _settings is null)
+            return;
+
+        if (match is not null)
+        {
+            if (_activeRuleOverride is null)
+            {
+                _savedBrightnessBeforeRule = _trayBrightnessEstimate;
+                _savedColorTempBeforeRule = _currentColorTempKelvin;
+                _savedLampStateBeforeRule = _roomLighting?.LastKnownState;
+            }
+
+            _activeRuleOverride = match;
+            if (match.Action == AppRuleAction.PauseColorAndDim)
+            {
+                _displayController.ClearOverlays();
+                _displayController.SetAllMonitorsColorTemp(_settings, DisplayGamma.NeutralColorTempKelvin);
+            }
+            else if (match.Action == AppRuleAction.ApplyScene && LightingScenes.FindById(match.SceneId) is { } scene)
+            {
+                _displayController.SetAllMonitorsBrightness(_settings, scene.Brightness);
+                _displayController.SetAllMonitorsColorTemp(_settings, scene.ColorTempKelvin);
+                if (_settings.RoomLightingEnabled
+                    && _settings.RoomLightingApplyWithScenes
+                    && scene.DefaultLampBrightness is { } lampPercent
+                    && _roomLighting is not null)
+                {
+                    _ = _roomLighting.SetBrightnessPercentAsync(lampPercent);
+                }
+            }
+        }
+        else if (_activeRuleOverride is not null)
+        {
+            _activeRuleOverride = null;
+            var restoreTemp = _savedColorTempBeforeRule ?? _settings.ManualColorTempKelvin;
+            var restoreBrightness = _savedBrightnessBeforeRule;
+            var restoreLamp = _savedLampStateBeforeRule;
+            _savedBrightnessBeforeRule = null;
+            _savedColorTempBeforeRule = null;
+            _savedLampStateBeforeRule = null;
+
+            _displayController.SetAllMonitorsColorTemp(_settings, restoreTemp);
+            if (_settings.AutoBrightnessMode == AutoBrightnessMode.Schedule)
+                _scheduler?.NotifySettingsChanged(forceReapply: true);
+            else if (_settings.AutoBrightnessMode == AutoBrightnessMode.Ambient)
+                _ambientSensor?.ReapplyLastBrightness();
+            else if (restoreBrightness is { } bright)
+                _displayController.SetAllMonitorsBrightness(_settings, bright);
+
+            if (restoreLamp is not null
+                && _roomLighting is not null
+                && _settings.RoomLightingEnabled
+                && !(_settings.AutoBrightnessMode == AutoBrightnessMode.Schedule && _settings.RoomLightingFollowSchedule))
+            {
+                _ = _roomLighting.SetStateAsync(restoreLamp.On, restoreLamp.BrightnessPercent);
+            }
+        }
+    }
+
+    internal void NotifyMonitorOffsetsChanged()
+    {
+        switch (_settings!.AutoBrightnessMode)
+        {
+            case AutoBrightnessMode.Schedule:
+                _scheduler?.NotifySettingsChanged(forceReapply: true);
+                break;
+            case AutoBrightnessMode.Ambient:
+                _ambientSensor?.ReapplyLastBrightness();
+                break;
+            default:
+                if (_settings.SyncMonitors && _trayBrightnessEstimate is { } current)
+                    _trayScrollDebouncer.Trigger(() => SetAllMonitorsBrightness(current));
+                break;
+        }
+    }
+
+    internal static AutoBrightnessMode GetNextToggledAutoMode(AutoBrightnessMode current, AutoBrightnessMode lastActive) =>
+        current != AutoBrightnessMode.Off
+            ? AutoBrightnessMode.Off
+            : (lastActive == AutoBrightnessMode.Off ? AutoBrightnessMode.Schedule : lastActive);
+
+    private void OnHotkeyPressed(HotkeyAction action)
+    {
+        switch (action)
+        {
+            case HotkeyAction.BrightnessUp:
+                NudgeBrightness(1);
+                break;
+            case HotkeyAction.BrightnessDown:
+                NudgeBrightness(-1);
+                break;
+            case HotkeyAction.ToggleAutoMode:
+                _settings!.AutoBrightnessMode = GetNextToggledAutoMode(_settings.AutoBrightnessMode, _lastActiveAutoMode);
+                _settings.ActiveSceneId = null;
+                _settings.Save();
+                ApplyAutoBrightnessMode();
+                if (_flyout is { IsVisible: true })
+                    _flyout.RefreshAutoModeUi();
+                break;
+        }
+    }
+
+    private void NudgeBrightness(int direction)
+    {
+        if (_trayBrightnessEstimate is not { } current) return; // startup read hasn't landed yet
+        var min = _settings!.AllowSubZeroDimming ? DimOverlayManager.MinSubZeroBrightness : 0;
+        var target = Math.Clamp(current + direction * TrayScrollStepPercent, min, 100);
+        NotifyBrightnessUpdated(target);
+        _trayScrollDebouncer.Trigger(() =>
+        {
+            OnManualBrightnessChange(target);
+            SetAllMonitorsBrightness(target);
+        });
     }
 
     // A manual brightness change (flyout slider, tray scroll wheel). In
@@ -301,7 +582,13 @@ public partial class App : System.Windows.Application
     // the save is debounced; exiting is a no-op after the first call.
     public void OnManualBrightnessChange(int percent)
     {
-        if (_settings!.AutoBrightnessMode == AutoBrightnessMode.Ambient && _ambientSensor!.Calibrate(percent))
+        if (_settings!.ActiveSceneId is not null)
+        {
+            _settings.ActiveSceneId = null;
+            _calibrationSaveDebouncer.Trigger(_settings.Save);
+        }
+
+        if (_settings.AutoBrightnessMode == AutoBrightnessMode.Ambient && _ambientSensor!.Calibrate(Math.Clamp(percent, 0, 100)))
         {
             _calibrationSaveDebouncer.Trigger(_settings.Save);
             return;
@@ -320,12 +607,34 @@ public partial class App : System.Windows.Application
     // Hovering the tray icon shows the current brightness rather than the
     // app name -- that's more useful at a glance, and "DdcBright" is
     // already visible from the icon itself being in the tray.
-    internal void UpdateTrayTooltip(int percent) => _trayIcon!.Text = $"{percent}%";
-
-    private static void SetAllMonitorsBrightness(int value)
+    internal void NotifyBrightnessUpdated(int percent, bool onlyIfUnset = false)
     {
+        var min = _settings?.AllowSubZeroDimming == true ? DimOverlayManager.MinSubZeroBrightness : 0;
+        var clamped = Math.Clamp(percent, min, 100);
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(() => NotifyBrightnessUpdated(clamped, onlyIfUnset));
+            return;
+        }
+
+        if (onlyIfUnset && _trayBrightnessEstimate is not null)
+            return;
+
+        _trayBrightnessEstimate = clamped;
+        if (_trayIcon is not null)
+            _trayIcon.Text = $"{clamped}%";
+    }
+
+    private void SetAllMonitorsBrightness(int baseValue)
+    {
+        if (_displayController is not null)
+        {
+            _displayController.SetAllMonitorsBrightness(_settings!, baseValue);
+            return;
+        }
+
         foreach (var monitor in MonitorControl.GetMonitors())
-            MonitorControl.SetBrightness(monitor, value);
+            MonitorControl.SetBrightness(monitor, _settings!.GetEffectiveBrightness(monitor.DeviceId, baseValue));
     }
 
     private static void TestFlyoutResize()
@@ -491,7 +800,7 @@ public partial class App : System.Windows.Application
                 ? "Cameras detected by Windows: none"
                 : $"Cameras detected by Windows: {string.Join(", ", cameras.Select(c => c.Name))}");
 
-            var result = Task.Run(() => AmbientLightSensor.CaptureOnceAsync(settings.AmbientCameraId)).GetAwaiter().GetResult();
+            var result = Task.Run(() => AmbientLightSensor.CaptureOnceAsync(settings.AmbientCameraId, calibration: settings.AmbientCalibration)).GetAwaiter().GetResult();
             log.Add(result.Success
                 ? $"RESULT: PASS - {result.Message} (luma={result.Luma})"
                 : $"RESULT: FAIL - {result.Message}");
@@ -552,7 +861,11 @@ public partial class App : System.Windows.Application
 
     private static void ShowAbout()
     {
+        var rawVersion = typeof(App).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        var version = string.IsNullOrWhiteSpace(rawVersion) ? "dev" : rawVersion.Split('+')[0];
         System.Windows.MessageBox.Show(
+            $"DDCBright v{version}\n\n" +
             "This is a brightness control application.\n\n" +
             "For more information, please visit the project's GitHub page:\n" +
             "https://github.com/mvrck19/ddcbright\n\n" +
@@ -563,8 +876,14 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _localApiServer?.Dispose();
+        _appRulesWatcher?.Dispose();
+        _hotkeys?.Dispose();
         _scheduler?.Stop();
         _ambientSensor?.Stop();
+        _roomLighting?.Dispose();
+        _displayController?.RestoreAll();
+        _displayController?.Dispose();
         _trayScrollHook?.Dispose();
         _trayIcon?.Dispose();
         if (_singleInstanceMutex is not null)
@@ -573,5 +892,98 @@ public partial class App : System.Windows.Application
             _singleInstanceMutex.Dispose();
         }
         base.OnExit(e);
+    }
+
+    private sealed class AppLocalApiHandler(App app) : ILocalApiHandler
+    {
+        public async Task<object> GetStatusAsync(CancellationToken ct)
+        {
+            return await app.Dispatcher.InvokeAsync(() =>
+            {
+                var settings = app._settings;
+                var lamp = app._roomLighting?.LastKnownState;
+                return (object)new
+                {
+                    brightness = app._trayBrightnessEstimate,
+                    colorTempKelvin = app._currentColorTempKelvin,
+                    autoMode = settings?.AutoBrightnessMode.ToString() ?? nameof(AutoBrightnessMode.Off),
+                    activeScene = settings?.ActiveSceneId,
+                    roomLightingEnabled = settings?.RoomLightingEnabled == true,
+                    lamp = lamp is null
+                        ? null
+                        : new { on = lamp.On, brightness = lamp.BrightnessPercent },
+                };
+            });
+        }
+
+        public async Task<(int StatusCode, object Body)> SetBrightnessAsync(int value, CancellationToken ct)
+        {
+            var applied = await app.Dispatcher.InvokeAsync(() =>
+            {
+                var min = app._settings?.AllowSubZeroDimming == true ? DimOverlayManager.MinSubZeroBrightness : 0;
+                var clamped = Math.Clamp(value, min, 100);
+                app.NotifyBrightnessUpdated(clamped);
+                app.OnManualBrightnessChange(clamped);
+                _ = Task.Run(() => app.SetAllMonitorsBrightness(clamped));
+                return clamped;
+            });
+            return (200, new { brightness = applied });
+        }
+
+        public async Task<(int StatusCode, object Body)> SetWarmthAsync(int kelvin, CancellationToken ct)
+        {
+            var applied = await app.Dispatcher.InvokeAsync(() =>
+            {
+                var clamped = Math.Clamp(kelvin, DisplayGamma.MinColorTempKelvin, DisplayGamma.NeutralColorTempKelvin);
+                app.ApplyManualColorTemp(clamped);
+                if (app._flyout is { IsVisible: true })
+                    app._flyout.RefreshAutoModeUi();
+                return clamped;
+            });
+            return (200, new { kelvin = applied });
+        }
+
+        public async Task<(int StatusCode, object Body)> ApplySceneAsync(string sceneId, CancellationToken ct)
+        {
+            var scene = LightingScenes.FindById(sceneId);
+            if (scene is null)
+                return (400, new { error = $"Unknown scene '{sceneId}'." });
+
+            await app.Dispatcher.InvokeAsync(() =>
+            {
+                app.ApplyScene(scene);
+                if (app._flyout is { IsVisible: true })
+                    app._flyout.RefreshAutoModeUi();
+            });
+            return (200, new { scene = scene.Id, brightness = scene.Brightness, kelvin = scene.ColorTempKelvin, lampBrightness = scene.DefaultLampBrightness });
+        }
+
+        public async Task<(int StatusCode, object Body)> SetLampAsync(bool? on, int? brightness, CancellationToken ct)
+        {
+            var (enabled, targetOn, targetBrightness) = await app.Dispatcher.InvokeAsync(() =>
+            {
+                if (app._settings?.RoomLightingEnabled != true || app._roomLighting is null)
+                    return (false, false, 0);
+
+                var current = app._roomLighting.LastKnownState;
+                var fallbackBrightness = app._roomLighting.LastNonZeroBrightness;
+                var resolvedOn = on ?? (brightness is { } b ? b > 0 : current?.On ?? true);
+                var resolvedBrightness = brightness ?? (resolvedOn ? (current is { On: true, BrightnessPercent: > 0 } ? current.BrightnessPercent : fallbackBrightness) : 0);
+                if (!resolvedOn || resolvedBrightness <= 0)
+                    return (true, false, 0);
+
+                return (true, true, Math.Clamp(resolvedBrightness, 1, 100));
+            });
+
+            if (!enabled)
+                return (400, new { error = "Room lighting is disabled." });
+
+            var result = await app.ApplyManualLampStateAsync(targetOn, targetBrightness).ConfigureAwait(false);
+            if (!result.Success)
+                return (502, new { error = result.Message });
+
+            var state = result.State ?? RoomLightingController.NormalizeState(targetOn, targetBrightness);
+            return (200, new { on = state.On, brightness = state.BrightnessPercent });
+        }
     }
 }

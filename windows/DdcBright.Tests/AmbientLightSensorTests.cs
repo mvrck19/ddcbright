@@ -101,4 +101,16 @@ public class AmbientLightSensorTests
         var expectedLuma = (int)(0.299 * r + 0.587 * g + 0.114 * b);
         Assert.Equal(expectedLuma, AmbientLightSensor.ComputeAverageLuma(bitmap));
     }
+
+    [Theory]
+    [InlineData(-5f, 0)]
+    [InlineData(0f, 0)]
+    [InlineData(10f, 80)]
+    [InlineData(300f, 191)]
+    [InlineData(2000f, 255)]
+    [InlineData(50000f, 255)]
+    public void LuxToEquivalentLuma_ScalesLogarithmicallyAndClamps(float lux, int expected)
+    {
+        Assert.Equal(expected, AmbientLightSensor.LuxToEquivalentLuma(lux));
+    }
 }

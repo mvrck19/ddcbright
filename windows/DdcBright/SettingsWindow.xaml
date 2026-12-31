@@ -4,214 +4,563 @@
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  Title="DDCBright Settings"
                  Width="460"
+                 MaxHeight="660"
                  SizeToContent="Height"
                  ExtendsContentIntoTitleBar="True"
                  WindowBackdropType="Mica"
                  WindowCornerPreference="Round"
                  ResizeMode="CanMinimize"
-                 Activated="SettingsWindow_Activated">
-    <StackPanel>
-        <ui:TitleBar Title="DDCBright Settings" />
+                 Activated="SettingsWindow_Activated"
+                 Closed="SettingsWindow_Closed"
+                 PreviewKeyDown="SettingsWindow_PreviewKeyDown">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
 
-        <Border Background="{DynamicResource SolidBackgroundFillColorBaseBrush}" Padding="20">
-            <StackPanel>
+        <ui:TitleBar Grid.Row="0" Title="DDCBright Settings" />
 
-                <!-- Appearance -->
-                <TextBlock Text="Appearance" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,8" />
-                <Border Style="{StaticResource SettingsCardStyle}" Margin="0,0,0,24">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="App theme" FontSize="13.5" VerticalAlignment="Center" />
-                        <Border Grid.Column="1" Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="6" Padding="2" VerticalAlignment="Center">
-                            <UniformGrid Rows="1" Columns="3">
-                                <ToggleButton x:Name="ThemeSystemBtn" Width="36" Height="28" Style="{StaticResource SegmentToggleStyle}" ToolTip="System">
-                                    <ui:SymbolIcon Symbol="Desktop24" FontSize="15" />
-                                </ToggleButton>
-                                <ToggleButton x:Name="ThemeLightBtn" Width="36" Height="28" Style="{StaticResource SegmentToggleStyle}" ToolTip="Light">
-                                    <ui:SymbolIcon Symbol="WeatherSunny24" FontSize="15" />
-                                </ToggleButton>
-                                <ToggleButton x:Name="ThemeDarkBtn" Width="36" Height="28" Style="{StaticResource SegmentToggleStyle}" ToolTip="Dark">
-                                    <ui:SymbolIcon Symbol="WeatherMoon24" FontSize="15" />
-                                </ToggleButton>
-                            </UniformGrid>
-                        </Border>
-                    </Grid>
-                </Border>
+        <ScrollViewer x:Name="SettingsScrollViewer"
+                      Grid.Row="1"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
+            <Border Background="{DynamicResource SolidBackgroundFillColorBaseBrush}" Padding="20">
+                <StackPanel>
 
-                <!-- General -->
-                <TextBlock Text="General" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,8" />
-                <Border Style="{StaticResource SettingsCardStyle}" Margin="0,0,0,24">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="Launch at startup" FontSize="13.5" VerticalAlignment="Center" />
-                        <ToggleButton x:Name="LaunchAtStartupToggle" Grid.Column="1" Style="{StaticResource PillToggleStyle}"
-                                      VerticalAlignment="Center" Click="LaunchAtStartupToggle_Click" />
-                    </Grid>
-                </Border>
-
-                <!-- Automatic brightness -->
-                <TextBlock Text="Automatic brightness" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,8" />
-
-                <Border Style="{StaticResource SettingsCardStyle}">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
-                            <TextBlock Text="Mode" FontSize="13.5" />
-                            <TextBlock x:Name="AutoModeStatusText" FontSize="12" Foreground="{DynamicResource TextFillColorTertiaryBrush}" TextWrapping="Wrap" />
-                        </StackPanel>
-                        <Border Grid.Column="1" Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="6" Padding="2" MinWidth="180" VerticalAlignment="Center">
-                            <UniformGrid Rows="1" Columns="3">
-                                <ToggleButton x:Name="AutoOffBtn" Content="Off" Style="{StaticResource SegmentToggleStyle}" />
-                                <ToggleButton x:Name="AutoScheduleBtn" Content="Schedule" Style="{StaticResource SegmentToggleStyle}" />
-                                <ToggleButton x:Name="AutoAmbientBtn" Content="Ambient" Style="{StaticResource SegmentToggleStyle}" />
-                            </UniformGrid>
-                        </Border>
-                    </Grid>
-                </Border>
-
-                <Border x:Name="AmbientCard" Style="{StaticResource SettingsCardStyle}">
-                    <StackPanel>
+                    <!-- Appearance -->
+                    <TextBlock Text="Appearance" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,6" />
+                    <Border Style="{StaticResource SettingsCardStyle}" Margin="0,0,0,14">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Camera" FontSize="13.5" VerticalAlignment="Center" Margin="0,0,12,0" />
-                            <ComboBox x:Name="AmbientCameraSelector" Grid.Column="1" Width="150" VerticalAlignment="Center"
-                                      SelectionChanged="AmbientCameraSelector_SelectionChanged" />
-                        </Grid>
-                        <Grid Margin="0,10,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="AmbientTestResultText" Grid.Column="0" FontSize="12"
-                                       Foreground="{DynamicResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"
-                                       VerticalAlignment="Center" Margin="0,0,12,0" />
-                            <Button Grid.Column="1" x:Name="AmbientTestButton" Content="Test now" Click="AmbientTestButton_Click" VerticalAlignment="Center" />
-                        </Grid>
-                        <Grid Margin="0,10,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="AmbientCalibrationText" Grid.Column="0" FontSize="12"
-                                       Foreground="{DynamicResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"
-                                       VerticalAlignment="Center" Margin="0,0,12,0" />
-                            <Button Grid.Column="1" x:Name="AmbientResetButton" Content="Reset" Click="AmbientResetButton_Click" VerticalAlignment="Center" />
-                        </Grid>
-                    </StackPanel>
-                </Border>
-
-                <Border x:Name="TransitionCard" Style="{StaticResource SettingsCardStyle}">
-                    <StackPanel>
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Transition" FontSize="13.5" VerticalAlignment="Center" Margin="0,0,12,0" />
-                            <Border Grid.Column="1" Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="6" Padding="2" MinWidth="150" VerticalAlignment="Center">
-                                <UniformGrid Rows="1" Columns="2">
-                                    <ToggleButton x:Name="TransitionInstantBtn" Content="Instant" Style="{StaticResource SegmentToggleStyle}" />
-                                    <ToggleButton x:Name="TransitionGradualBtn" Content="Gradual" Style="{StaticResource SegmentToggleStyle}" />
+                            <TextBlock Grid.Column="0" Text="App theme" FontSize="13.5" VerticalAlignment="Center" />
+                            <Border Grid.Column="1" Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="6" Padding="2" VerticalAlignment="Center">
+                                <UniformGrid Rows="1" Columns="3">
+                                    <ToggleButton x:Name="ThemeSystemBtn" Width="36" Height="28" Style="{StaticResource SegmentToggleStyle}" ToolTip="System">
+                                        <ui:SymbolIcon Symbol="Desktop24" FontSize="15" />
+                                    </ToggleButton>
+                                    <ToggleButton x:Name="ThemeLightBtn" Width="36" Height="28" Style="{StaticResource SegmentToggleStyle}" ToolTip="Light">
+                                        <ui:SymbolIcon Symbol="WeatherSunny24" FontSize="15" />
+                                    </ToggleButton>
+                                    <ToggleButton x:Name="ThemeDarkBtn" Width="36" Height="28" Style="{StaticResource SegmentToggleStyle}" ToolTip="Dark">
+                                        <ui:SymbolIcon Symbol="WeatherMoon24" FontSize="15" />
+                                    </ToggleButton>
                                 </UniformGrid>
                             </Border>
                         </Grid>
-                        <Grid x:Name="FadeDurationRow" Margin="0,10,0,0">
+                    </Border>
+
+                    <!-- General -->
+                    <TextBlock Text="General" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,6" />
+                    <Border Style="{StaticResource SettingsCardStyle}" Margin="0,0,0,14">
+                        <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Fade over" FontSize="12" Foreground="{DynamicResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
-                            <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                <Button x:Name="TransitionMinutesDown" Content="&#8722;" Style="{StaticResource StepperButtonStyle}" Click="TransitionMinutesDown_Click" />
-                                <TextBlock x:Name="TransitionMinutesLabel" FontSize="13" Width="56" TextAlignment="Center" VerticalAlignment="Center" Margin="10,0" />
-                                <Button x:Name="TransitionMinutesUp" Content="+" Style="{StaticResource StepperButtonStyle}" Click="TransitionMinutesUp_Click" />
-                            </StackPanel>
+                            <TextBlock Grid.Column="0" Text="Launch at startup" FontSize="13.5" VerticalAlignment="Center" />
+                            <ToggleButton x:Name="LaunchAtStartupToggle" Grid.Column="1" Style="{StaticResource PillToggleStyle}"
+                                          VerticalAlignment="Center" Click="LaunchAtStartupToggle_Click" />
                         </Grid>
+                    </Border>
+
+                    <!-- Automatic brightness -->
+                    <TextBlock Text="Automatic brightness" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,6" />
+
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="Mode" FontSize="13.5" />
+                                <TextBlock x:Name="AutoModeStatusText" FontSize="12" Foreground="{DynamicResource TextFillColorTertiaryBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Border Grid.Column="1" Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="6" Padding="2" MinWidth="180" VerticalAlignment="Center">
+                                <UniformGrid Rows="1" Columns="3">
+                                    <ToggleButton x:Name="AutoOffBtn" Content="Off" Style="{StaticResource SegmentToggleStyle}" />
+                                    <ToggleButton x:Name="AutoScheduleBtn" Content="Schedule" Style="{StaticResource SegmentToggleStyle}" />
+                                    <ToggleButton x:Name="AutoAmbientBtn" Content="Ambient" Style="{StaticResource SegmentToggleStyle}" />
+                                </UniformGrid>
+                            </Border>
+                        </Grid>
+                    </Border>
+
+                    <Border x:Name="AmbientCard" Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Camera" FontSize="13.5" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                <ComboBox x:Name="AmbientCameraSelector" Grid.Column="1" Width="150" VerticalAlignment="Center"
+                                          SelectionChanged="AmbientCameraSelector_SelectionChanged" />
+                            </Grid>
+                            <Grid Margin="0,10,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="AmbientTestResultText" Grid.Column="0" FontSize="12"
+                                           Foreground="{DynamicResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"
+                                           VerticalAlignment="Center" Margin="0,0,12,0" />
+                                <Button Grid.Column="1" x:Name="AmbientTestButton" Content="Test now" Click="AmbientTestButton_Click" VerticalAlignment="Center" />
+                            </Grid>
+                            <Grid Margin="0,10,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="AmbientCalibrationText" Grid.Column="0" FontSize="12"
+                                           Foreground="{DynamicResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"
+                                           VerticalAlignment="Center" Margin="0,0,12,0" />
+                                <Button Grid.Column="1" x:Name="AmbientResetButton" Content="Reset" Click="AmbientResetButton_Click" VerticalAlignment="Center" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <Border x:Name="TransitionCard" Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Times" FontSize="13.5" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                <Border Grid.Column="1" Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="6" Padding="2" MinWidth="150" VerticalAlignment="Center">
+                                    <UniformGrid Rows="1" Columns="2">
+                                        <ToggleButton x:Name="ScheduleTimingFixedBtn" Content="Fixed" Style="{StaticResource SegmentToggleStyle}" />
+                                        <ToggleButton x:Name="ScheduleTimingSolarBtn" Content="Solar" Style="{StaticResource SegmentToggleStyle}" />
+                                    </UniformGrid>
+                                </Border>
+                            </Grid>
+                            <StackPanel x:Name="SolarLocationPanel" Margin="0,0,0,10" Visibility="Collapsed">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="Latitude" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,2" />
+                                        <TextBox x:Name="SolarLatBox"
+                                                 LostFocus="SolarCoordBox_LostFocus"
+                                                 KeyDown="SolarCoordBox_KeyDown" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="Longitude" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,2" />
+                                        <TextBox x:Name="SolarLonBox"
+                                                 LostFocus="SolarCoordBox_LostFocus"
+                                                 KeyDown="SolarCoordBox_KeyDown" />
+                                    </StackPanel>
+                                    <Button Grid.Column="4"
+                                            x:Name="SolarDetectButton"
+                                            Content="Detect"
+                                            VerticalAlignment="Bottom"
+                                            Click="SolarDetectButton_Click" />
+                                </Grid>
+                                <TextBlock x:Name="SolarStatusText"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,6,0,0" />
+                            </StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Transition" FontSize="13.5" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                <Border Grid.Column="1" Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="6" Padding="2" MinWidth="150" VerticalAlignment="Center">
+                                    <UniformGrid Rows="1" Columns="2">
+                                        <ToggleButton x:Name="TransitionInstantBtn" Content="Instant" Style="{StaticResource SegmentToggleStyle}" />
+                                        <ToggleButton x:Name="TransitionGradualBtn" Content="Gradual" Style="{StaticResource SegmentToggleStyle}" />
+                                    </UniformGrid>
+                                </Border>
+                            </Grid>
+                            <Grid x:Name="FadeDurationRow" Margin="0,10,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Fade over" FontSize="12" Foreground="{DynamicResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <Button x:Name="TransitionMinutesDown" Content="&#8722;" Style="{StaticResource StepperButtonStyle}" Click="TransitionMinutesDown_Click" />
+                                    <TextBlock x:Name="TransitionMinutesLabel" FontSize="13" Width="56" TextAlignment="Center" VerticalAlignment="Center" Margin="10,0" />
+                                    <Button x:Name="TransitionMinutesUp" Content="+" Style="{StaticResource StepperButtonStyle}" Click="TransitionMinutesUp_Click" />
+                                </StackPanel>
+                            </Grid>
+                            <Grid Margin="0,10,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Also adjust warmth" FontSize="12.5" VerticalAlignment="Center" />
+                                <ToggleButton x:Name="ScheduleColorTempToggle" Grid.Column="1" Style="{StaticResource PillToggleStyle}"
+                                              VerticalAlignment="Center" Click="ScheduleColorTempToggle_Click" />
+                            </Grid>
+                            <Grid x:Name="NightColorTempRow" Margin="0,8,0,0" Visibility="Collapsed">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Night warmth" FontSize="12" Foreground="{DynamicResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <Button x:Name="NightColorTempDown" Content="&#8722;" Style="{StaticResource StepperButtonStyle}" Click="NightColorTempDown_Click" />
+                                    <TextBlock x:Name="NightColorTempLabel" FontSize="13" Width="56" TextAlignment="Center" VerticalAlignment="Center" Margin="10,0" />
+                                    <Button x:Name="NightColorTempUp" Content="+" Style="{StaticResource StepperButtonStyle}" Click="NightColorTempUp_Click" />
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <Grid x:Name="ScheduleCardsRow" Margin="0,0,0,14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <Border Grid.Column="0" Style="{StaticResource SettingsCardStyle}" Margin="0">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                    <Ellipse Width="14" Height="14" Fill="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <TextBlock Text="Day" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock x:Name="DayStartsAtHeader" Text="Starts at" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,4" />
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" x:Name="DayTimeDown" Content="&#8722;" Style="{StaticResource StepperButtonStyle}" Click="DayTimeDown_Click" />
+                                    <TextBlock Grid.Column="1" x:Name="DayTimeLabel" FontSize="13" TextAlignment="Center" VerticalAlignment="Center" />
+                                    <Button Grid.Column="2" x:Name="DayTimeUp" Content="+" Style="{StaticResource StepperButtonStyle}" Click="DayTimeUp_Click" />
+                                </Grid>
+                                <TextBlock Text="Brightness" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,4" />
+                                <Grid x:Name="DayBrightnessRow" Background="Transparent" MouseWheel="DayBrightnessRow_MouseWheel">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" x:Name="DayBrightnessDown" Content="&#8722;" Style="{StaticResource StepperButtonStyle}" Click="DayBrightnessDown_Click" />
+                                    <TextBlock Grid.Column="1" x:Name="DayBrightnessLabel" FontSize="13" TextAlignment="Center" VerticalAlignment="Center" />
+                                    <Button Grid.Column="2" x:Name="DayBrightnessUp" Content="+" Style="{StaticResource StepperButtonStyle}" Click="DayBrightnessUp_Click" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Column="2" Style="{StaticResource SettingsCardStyle}" Margin="0">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                    <Ellipse Width="10" Height="10" Fill="{DynamicResource TextFillColorPrimaryBrush}" Opacity="0.5" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <TextBlock Text="Night" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock x:Name="NightStartsAtHeader" Text="Starts at" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,4" />
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" x:Name="NightTimeDown" Content="&#8722;" Style="{StaticResource StepperButtonStyle}" Click="NightTimeDown_Click" />
+                                    <TextBlock Grid.Column="1" x:Name="NightTimeLabel" FontSize="13" TextAlignment="Center" VerticalAlignment="Center" />
+                                    <Button Grid.Column="2" x:Name="NightTimeUp" Content="+" Style="{StaticResource StepperButtonStyle}" Click="NightTimeUp_Click" />
+                                </Grid>
+                                <TextBlock Text="Brightness" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,4" />
+                                <Grid x:Name="NightBrightnessRow" Background="Transparent" MouseWheel="NightBrightnessRow_MouseWheel">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" x:Name="NightBrightnessDown" Content="&#8722;" Style="{StaticResource StepperButtonStyle}" Click="NightBrightnessDown_Click" />
+                                    <TextBlock Grid.Column="1" x:Name="NightBrightnessLabel" FontSize="13" TextAlignment="Center" VerticalAlignment="Center" />
+                                    <Button Grid.Column="2" x:Name="NightBrightnessUp" Content="+" Style="{StaticResource StepperButtonStyle}" Click="NightBrightnessUp_Click" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <!-- Keyboard shortcuts -->
+                    <TextBlock Text="Keyboard shortcuts" FontSize="12" FontWeight="SemiBold" Margin="0,14,0,8" />
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Enable global shortcuts" FontSize="13.5" VerticalAlignment="Center" />
+                                <ToggleButton x:Name="HotkeysEnabledToggle" Grid.Column="1" Style="{StaticResource PillToggleStyle}"
+                                              VerticalAlignment="Center" Click="HotkeysEnabledToggle_Click" />
+                            </Grid>
+                            <StackPanel x:Name="HotkeysBindingsPanel" Margin="0,12,0,0" Visibility="Collapsed">
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Brightness up" FontSize="12.5" VerticalAlignment="Center" />
+                                    <Button Grid.Column="1" x:Name="HotkeyUpButton" MinWidth="132" Click="HotkeyUpButton_Click" />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Brightness down" FontSize="12.5" VerticalAlignment="Center" />
+                                    <Button Grid.Column="1" x:Name="HotkeyDownButton" MinWidth="132" Click="HotkeyDownButton_Click" />
+                                </Grid>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Toggle auto mode" FontSize="12.5" VerticalAlignment="Center" />
+                                    <Button Grid.Column="1" x:Name="HotkeyToggleAutoButton" MinWidth="132" Click="HotkeyToggleAutoButton_Click" />
+                                </Grid>
+                                <TextBlock x:Name="HotkeyStatusText"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,8,0,0" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Eye comfort -->
+                    <TextBlock Text="Eye comfort" FontSize="12" FontWeight="SemiBold" Margin="0,12,0,6" />
+                    <Border Style="{StaticResource SettingsCardStyle}" Margin="0">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Sub-zero dimming below 0%" FontSize="12.5" VerticalAlignment="Center" />
+                                <ToggleButton x:Name="AllowSubZeroDimmingToggle" Grid.Column="1" Style="{StaticResource PillToggleStyle}"
+                                              VerticalAlignment="Center" Click="AllowSubZeroDimmingToggle_Click" />
+                            </Grid>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Prefer hardware monitor RGB warmth" FontSize="12.5" VerticalAlignment="Center" />
+                                <ToggleButton x:Name="PreferHardwareColorTempToggle" Grid.Column="1" Style="{StaticResource PillToggleStyle}"
+                                              VerticalAlignment="Center" Click="PreferHardwareColorTempToggle_Click" />
+                            </Grid>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Pause warmth &amp; dim in fullscreen" FontSize="12.5" VerticalAlignment="Center" />
+                                <ToggleButton x:Name="PauseInFullscreenToggle" Grid.Column="1" Style="{StaticResource PillToggleStyle}"
+                                              VerticalAlignment="Center" Click="PauseInFullscreenToggle_Click" />
+                            </Grid>
+                            <TextBlock Text="App rules" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,4" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="6" />
+                                    <ColumnDefinition Width="138" />
+                                    <ColumnDefinition Width="6" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="AppRuleProcessBox"
+                                         Grid.Column="0"
+                                         ToolTip="Process name, e.g. photoshop or vlc"
+                                         KeyDown="AppRuleProcessBox_KeyDown" />
+                                <ComboBox x:Name="AppRuleActionSelector"
+                                          Grid.Column="2"
+                                          VerticalAlignment="Center" />
+                                <Button x:Name="AppRuleAddButton"
+                                        Grid.Column="4"
+                                        Content="Add"
+                                        Click="AppRuleAddButton_Click" />
+                            </Grid>
+                            <StackPanel x:Name="AppRulesListPanel" Margin="0,8,0,0" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Room lighting -->
+                    <TextBlock Text="Room lighting" FontSize="12" FontWeight="SemiBold" Margin="0,12,0,6" />
+                    <Border Style="{StaticResource SettingsCardStyle}" Margin="0">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Enable room lighting" FontSize="13.5" VerticalAlignment="Center" />
+                                <ToggleButton x:Name="RoomLightingEnabledToggle" Grid.Column="1" Style="{StaticResource PillToggleStyle}"
+                                              VerticalAlignment="Center" Click="RoomLightingEnabledToggle_Click" />
+                            </Grid>
+
+                            <StackPanel x:Name="RoomLightingPanel" Margin="0,12,0,0" Visibility="Collapsed">
+                                <Border Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="6" Padding="2" Margin="0,0,0,10">
+                                    <UniformGrid Rows="1" Columns="3">
+                                        <ToggleButton x:Name="RoomProviderTapoBtn" Content="Tapo" Style="{StaticResource SegmentToggleStyle}" />
+                                        <ToggleButton x:Name="RoomProviderHaBtn" Content="Home Asst" Style="{StaticResource SegmentToggleStyle}" />
+                                        <ToggleButton x:Name="RoomProviderWledBtn" Content="WLED" Style="{StaticResource SegmentToggleStyle}" />
+                                    </UniformGrid>
+                                </Border>
+
+                                <!-- Tapo (local KLAP v2, e.g. L510E v3) -->
+                                <StackPanel x:Name="TapoConfigPanel">
+                                    <TextBlock Text="Bulb IP address (e.g. 192.168.1.50)" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,2" />
+                                    <TextBox x:Name="TapoHostBox" Margin="0,0,0,8"
+                                             LostFocus="RoomLightingField_LostFocus" KeyDown="RoomLightingField_KeyDown" />
+                                    <TextBlock Text="TP-Link account email" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,2" />
+                                    <TextBox x:Name="TapoEmailBox" Margin="0,0,0,8"
+                                             LostFocus="RoomLightingField_LostFocus" KeyDown="RoomLightingField_KeyDown" />
+                                    <TextBlock Text="TP-Link account password (encrypted with DPAPI)" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,2" />
+                                    <PasswordBox x:Name="TapoPasswordBox" Margin="0,0,0,6"
+                                                 LostFocus="RoomLightingField_LostFocus" KeyDown="RoomLightingField_KeyDown" />
+                                    <TextBlock Text="Enable Me &#8594; Third-Party Services &#8594; Third-Party Compatibility in the Tapo app."
+                                               FontSize="11" Foreground="{DynamicResource TextFillColorTertiaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <!-- Home Assistant REST API -->
+                                <StackPanel x:Name="HomeAssistantConfigPanel" Visibility="Collapsed">
+                                    <TextBlock Text="Server URL (e.g. http://homeassistant.local:8123)" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,2" />
+                                    <TextBox x:Name="HaUrlBox" Margin="0,0,0,8"
+                                             LostFocus="RoomLightingField_LostFocus" KeyDown="RoomLightingField_KeyDown" />
+                                    <TextBlock Text="Long-lived access token (encrypted with DPAPI)" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,2" />
+                                    <PasswordBox x:Name="HaTokenBox" Margin="0,0,0,8"
+                                                 LostFocus="RoomLightingField_LostFocus" KeyDown="RoomLightingField_KeyDown" />
+                                    <TextBlock Text="Light entity ID (e.g. light.desk_lamp)" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,2" />
+                                    <TextBox x:Name="HaEntityBox" Margin="0,0,0,8"
+                                             LostFocus="RoomLightingField_LostFocus" KeyDown="RoomLightingField_KeyDown" />
+                                    <TextBlock Text="Optional lux sensor entity (for Ambient mode)" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,2" />
+                                    <TextBox x:Name="HaLuxEntityBox"
+                                             LostFocus="RoomLightingField_LostFocus" KeyDown="RoomLightingField_KeyDown" />
+                                </StackPanel>
+
+                                <!-- WLED local JSON API -->
+                                <StackPanel x:Name="WledConfigPanel" Visibility="Collapsed">
+                                    <TextBlock Text="WLED IP address (e.g. 192.168.1.60)" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,2" />
+                                    <TextBox x:Name="WledHostBox"
+                                             LostFocus="RoomLightingField_LostFocus" KeyDown="RoomLightingField_KeyDown" />
+                                </StackPanel>
+
+                                <Grid Margin="0,10,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="RoomLightingStatusText" Grid.Column="0" FontSize="12"
+                                               Foreground="{DynamicResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"
+                                               VerticalAlignment="Center" Margin="0,0,12,0" />
+                                    <Button x:Name="RoomLightingTestButton" Grid.Column="1" Content="Test lamp"
+                                            VerticalAlignment="Center" Click="RoomLightingTestButton_Click" />
+                                </Grid>
+
+                                <Grid Margin="0,10,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Apply with scenes" FontSize="12.5" VerticalAlignment="Center" />
+                                    <ToggleButton x:Name="RoomLightingScenesToggle" Grid.Column="1" Style="{StaticResource PillToggleStyle}"
+                                                  VerticalAlignment="Center" Click="RoomLightingScenesToggle_Click" />
+                                </Grid>
+
+                                <Grid Margin="0,8,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Follow Day / Night schedule" FontSize="12.5" VerticalAlignment="Center" />
+                                    <ToggleButton x:Name="RoomLightingScheduleToggle" Grid.Column="1" Style="{StaticResource PillToggleStyle}"
+                                                  VerticalAlignment="Center" Click="RoomLightingScheduleToggle_Click" />
+                                </Grid>
+
+                                <Grid x:Name="RoomLightingScheduleRow" Margin="0,8,0,0" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="12" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="Day lamp" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,4" />
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" x:Name="DayLampDown" Content="&#8722;" Style="{StaticResource StepperButtonStyle}" Click="DayLampDown_Click" />
+                                            <TextBlock Grid.Column="1" x:Name="DayLampLabel" FontSize="12.5" TextAlignment="Center" VerticalAlignment="Center" />
+                                            <Button Grid.Column="2" x:Name="DayLampUp" Content="+" Style="{StaticResource StepperButtonStyle}" Click="DayLampUp_Click" />
+                                        </Grid>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="Night lamp" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,4" />
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" x:Name="NightLampDown" Content="&#8722;" Style="{StaticResource StepperButtonStyle}" Click="NightLampDown_Click" />
+                                            <TextBlock Grid.Column="1" x:Name="NightLampLabel" FontSize="12.5" TextAlignment="Center" VerticalAlignment="Center" />
+                                            <Button Grid.Column="2" x:Name="NightLampUp" Content="+" Style="{StaticResource StepperButtonStyle}" Click="NightLampUp_Click" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Border Height="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="0,12,0,10" />
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Local HTTP API (127.0.0.1)" FontSize="12.5" VerticalAlignment="Center" />
+                                    <ToggleButton x:Name="LocalApiEnabledToggle" Grid.Column="1" Style="{StaticResource PillToggleStyle}"
+                                                  VerticalAlignment="Center" Click="LocalApiEnabledToggle_Click" />
+                                </Grid>
+
+                                <Grid x:Name="LocalApiConfigRow" Margin="0,8,0,0" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="88" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Port" FontSize="12" Foreground="{DynamicResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
+                                    <TextBox x:Name="LocalApiPortBox" Grid.Column="2"
+                                             LostFocus="LocalApiPortBox_LostFocus" KeyDown="LocalApiPortBox_KeyDown" />
+                                    <TextBlock x:Name="LocalApiStatusText" Grid.Column="4" FontSize="11.5"
+                                               Foreground="{DynamicResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"
+                                               VerticalAlignment="Center" />
+                                </Grid>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Monitor offsets -->
+                    <StackPanel x:Name="MonitorOffsetsSection" Visibility="Collapsed" Margin="0,12,0,0">
+                        <TextBlock Text="Monitor offsets" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,6" />
+                        <Border Style="{StaticResource SettingsCardStyle}" Margin="0">
+                            <StackPanel x:Name="MonitorOffsetsPanel" />
+                        </Border>
                     </StackPanel>
-                </Border>
-
-                <Grid x:Name="ScheduleCardsRow">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="10" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-
-                    <Border Grid.Column="0" Style="{StaticResource SettingsCardStyle}">
-                        <StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                <Ellipse Width="14" Height="14" Fill="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                <TextBlock Text="Day" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
-                            </StackPanel>
-                            <TextBlock Text="Starts at" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,4" />
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <Button Grid.Column="0" x:Name="DayTimeDown" Content="&#8722;" Style="{StaticResource StepperButtonStyle}" Click="DayTimeDown_Click" />
-                                <TextBlock Grid.Column="1" x:Name="DayTimeLabel" FontSize="13" TextAlignment="Center" VerticalAlignment="Center" />
-                                <Button Grid.Column="2" x:Name="DayTimeUp" Content="+" Style="{StaticResource StepperButtonStyle}" Click="DayTimeUp_Click" />
-                            </Grid>
-                            <TextBlock Text="Brightness" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,4" />
-                            <Grid x:Name="DayBrightnessRow" Background="Transparent" MouseWheel="DayBrightnessRow_MouseWheel">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <Button Grid.Column="0" x:Name="DayBrightnessDown" Content="&#8722;" Style="{StaticResource StepperButtonStyle}" Click="DayBrightnessDown_Click" />
-                                <TextBlock Grid.Column="1" x:Name="DayBrightnessLabel" FontSize="13" TextAlignment="Center" VerticalAlignment="Center" />
-                                <Button Grid.Column="2" x:Name="DayBrightnessUp" Content="+" Style="{StaticResource StepperButtonStyle}" Click="DayBrightnessUp_Click" />
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-
-                    <Border Grid.Column="2" Style="{StaticResource SettingsCardStyle}">
-                        <StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                <Ellipse Width="10" Height="10" Fill="{DynamicResource TextFillColorPrimaryBrush}" Opacity="0.5" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                <TextBlock Text="Night" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
-                            </StackPanel>
-                            <TextBlock Text="Starts at" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,4" />
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <Button Grid.Column="0" x:Name="NightTimeDown" Content="&#8722;" Style="{StaticResource StepperButtonStyle}" Click="NightTimeDown_Click" />
-                                <TextBlock Grid.Column="1" x:Name="NightTimeLabel" FontSize="13" TextAlignment="Center" VerticalAlignment="Center" />
-                                <Button Grid.Column="2" x:Name="NightTimeUp" Content="+" Style="{StaticResource StepperButtonStyle}" Click="NightTimeUp_Click" />
-                            </Grid>
-                            <TextBlock Text="Brightness" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,4" />
-                            <Grid x:Name="NightBrightnessRow" Background="Transparent" MouseWheel="NightBrightnessRow_MouseWheel">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <Button Grid.Column="0" x:Name="NightBrightnessDown" Content="&#8722;" Style="{StaticResource StepperButtonStyle}" Click="NightBrightnessDown_Click" />
-                                <TextBlock Grid.Column="1" x:Name="NightBrightnessLabel" FontSize="13" TextAlignment="Center" VerticalAlignment="Center" />
-                                <Button Grid.Column="2" x:Name="NightBrightnessUp" Content="+" Style="{StaticResource StepperButtonStyle}" Click="NightBrightnessUp_Click" />
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-                </Grid>
-            </StackPanel>
-        </Border>
-    </StackPanel>
+                </StackPanel>
+            </Border>
+        </ScrollViewer>
+    </Grid>
 </ui:FluentWindow>

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using Windows.Devices.Enumeration;
+using Windows.Devices.Sensors;
 using Windows.Graphics.Imaging;
 using Windows.Media.Capture;
 using Windows.Media.MediaProperties;
@@ -12,7 +13,7 @@ namespace DdcBright;
 /// Outcome of a single ambient-light capture attempt, used both by the
 /// periodic sampling in <see cref="AmbientLightSensor"/> and by on-demand
 /// callers (the Settings "Test now" button, the --test-ambient-light CLI
-/// flag) that want to check whether the webcam is readable at all.
+/// flag) that want to check whether the light sensor or webcam is readable.
 /// </summary>
 public record AmbientCaptureResult(bool Success, int? Luma, int? Brightness, string Message);
 
@@ -20,10 +21,9 @@ public record AmbientCaptureResult(bool Success, int? Luma, int? Brightness, str
 public record AmbientCalibrationPoint(int Luma, int Brightness);
 
 /// <summary>
-/// Estimates ambient light from a brief, single webcam frame -- not a live
-/// preview -- grabbed periodically while Ambient mode is active, matching
-/// what Lunar (the macOS reference app) does when there's no dedicated
-/// ambient light sensor: use the webcam as a stand-in.
+/// Estimates ambient light using Windows' built-in LightSensor when available
+/// (and no specific camera is forced), or falls back to a brief single webcam
+/// frame grabbed periodically while Ambient mode is active.
 /// </summary>
 public class AmbientLightSensor
 {
@@ -51,21 +51,38 @@ public class AmbientLightSensor
         "ambient.log");
 
     private readonly Settings _settings;
+    private readonly Action<int>? _onBrightnessApplied;
+    private readonly DisplayController? _displayController;
+    private readonly Func<CancellationToken, Task<float?>>? _externalLuxReader;
+    private readonly Func<bool>? _isInLampCooldown;
+    private readonly object _stateLock = new();
     private System.Threading.Timer? _timer;
     private int _lastAppliedBrightness = -1;
     private double? _smoothedLuma;
     private bool _running;
 
-    public AmbientLightSensor(Settings settings)
+    public AmbientLightSensor(
+        Settings settings,
+        Action<int>? onBrightnessApplied = null,
+        DisplayController? displayController = null,
+        Func<CancellationToken, Task<float?>>? externalLuxReader = null,
+        Func<bool>? isInLampCooldown = null)
     {
         _settings = settings;
+        _onBrightnessApplied = onBrightnessApplied;
+        _displayController = displayController;
+        _externalLuxReader = externalLuxReader;
+        _isInLampCooldown = isInLampCooldown;
     }
 
     public void Start()
     {
         Stop();
-        _lastAppliedBrightness = -1;
-        _smoothedLuma = null;
+        lock (_stateLock)
+        {
+            _lastAppliedBrightness = -1;
+            _smoothedLuma = null;
+        }
         _timer = new System.Threading.Timer(
             _ => _ = TickAsync(), null, TimeSpan.Zero, TimeSpan.FromSeconds(SampleIntervalSeconds));
     }
@@ -82,31 +99,87 @@ public class AmbientLightSensor
         _running = true;
         try
         {
-            var result = await CaptureOnceAsync(_settings.AmbientCameraId, "tick");
-            if (!result.Success || result.Luma is not { } luma)
-                return;
-
-            // Smooth across ticks (EMA) rather than reacting to a single
-            // noisy frame -- the dead-band below then avoids redundant DDC
-            // writes once the smoothed value has settled.
-            _smoothedLuma = _smoothedLuma is { } prev ? prev * (1 - SmoothingAlpha) + luma * SmoothingAlpha : luma;
-            var brightness = MapLumaToBrightness((int)Math.Round(_smoothedLuma.Value), _settings.AmbientCalibration);
-
-            if (_lastAppliedBrightness >= 0 && Math.Abs(brightness - _lastAppliedBrightness) < ChangeThreshold)
+            if (_isInLampCooldown?.Invoke() == true)
             {
-                Log($"tick  smoothed={_smoothedLuma:F0} brightness={brightness}% SKIPPED (within {ChangeThreshold}% of last applied {_lastAppliedBrightness}%)");
+                lock (_stateLock)
+                    _smoothedLuma = null;
+                Log("tick  SKIPPED (room lamp settling)");
                 return;
             }
 
-            _lastAppliedBrightness = brightness;
-            foreach (var monitor in MonitorControl.GetMonitors())
-                MonitorControl.SetBrightness(monitor, brightness);
-            Log($"tick  smoothed={_smoothedLuma:F0} brightness={brightness}% APPLIED");
+            List<AmbientCalibrationPoint> calibrationSnapshot;
+            lock (_stateLock)
+                calibrationSnapshot = [.. _settings.AmbientCalibration];
+
+            var result = await CaptureOnceAsync(_settings.AmbientCameraId, "tick", calibrationSnapshot, _externalLuxReader);
+            if (!result.Success || result.Luma is not { } luma)
+                return;
+
+            double smoothed;
+            int brightness;
+            int lastApplied;
+            lock (_stateLock)
+            {
+                // Smooth across ticks (EMA) rather than reacting to a single
+                // noisy frame -- the dead-band below then avoids redundant DDC
+                // writes once the smoothed value has settled.
+                _smoothedLuma = _smoothedLuma is { } prev ? prev * (1 - SmoothingAlpha) + luma * SmoothingAlpha : luma;
+                smoothed = _smoothedLuma.Value;
+                brightness = MapLumaToBrightness((int)Math.Round(smoothed), _settings.AmbientCalibration);
+                lastApplied = _lastAppliedBrightness;
+
+                if (lastApplied >= 0 && Math.Abs(brightness - lastApplied) < ChangeThreshold)
+                {
+                    Log($"tick  smoothed={smoothed:F0} brightness={brightness}% SKIPPED (within {ChangeThreshold}% of last applied {lastApplied}%)");
+                    return;
+                }
+
+                _lastAppliedBrightness = brightness;
+            }
+
+            if (_displayController is not null)
+            {
+                _displayController.SetAllMonitorsBrightness(_settings, brightness);
+            }
+            else
+            {
+                foreach (var monitor in MonitorControl.GetMonitors())
+                    MonitorControl.SetBrightness(monitor, _settings.GetEffectiveBrightness(monitor.DeviceId, brightness));
+            }
+            _onBrightnessApplied?.Invoke(brightness);
+            Log($"tick  smoothed={smoothed:F0} brightness={brightness}% APPLIED");
         }
         finally
         {
             _running = false;
         }
+    }
+
+    public void ReapplyLastBrightness()
+    {
+        if (_timer is null)
+            return;
+
+        int lastApplied;
+        lock (_stateLock)
+        {
+            lastApplied = _lastAppliedBrightness;
+        }
+
+        if (lastApplied < 0)
+            return;
+
+        _ = Task.Run(() =>
+        {
+            if (_displayController is not null)
+            {
+                _displayController.SetAllMonitorsBrightness(_settings, lastApplied);
+                return;
+            }
+
+            foreach (var monitor in MonitorControl.GetMonitors())
+                MonitorControl.SetBrightness(monitor, _settings.GetEffectiveBrightness(monitor.DeviceId, lastApplied));
+        });
     }
 
     /// <summary>
@@ -117,9 +190,14 @@ public class AmbientLightSensor
     /// appended to ambient.log so camera problems are visible even in a
     /// Release build with no UI open.
     /// </summary>
-    public static async Task<AmbientCaptureResult> CaptureOnceAsync(string? cameraId, string context = "test")
+    public static async Task<AmbientCaptureResult> CaptureOnceAsync(
+        string? cameraId,
+        string context = "test",
+        IReadOnlyList<AmbientCalibrationPoint>? calibration = null,
+        Func<CancellationToken, Task<float?>>? externalLuxReader = null)
     {
-        var captureTask = CaptureOnceInnerAsync(cameraId);
+        using var timeoutCts = new CancellationTokenSource(CaptureTimeout);
+        var captureTask = CaptureOnceInnerAsync(cameraId, calibration, externalLuxReader, timeoutCts.Token);
         var winner = await Task.WhenAny(captureTask, Task.Delay(CaptureTimeout));
 
         AmbientCaptureResult result;
@@ -129,6 +207,7 @@ public class AmbientLightSensor
         }
         else
         {
+            timeoutCts.Cancel();
             result = new AmbientCaptureResult(false, null, null,
                 $"Capture timed out after {CaptureTimeout.TotalSeconds:F0}s -- the camera driver isn't responding.");
             _ = captureTask.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
@@ -140,13 +219,35 @@ public class AmbientLightSensor
         return result;
     }
 
-    private static async Task<AmbientCaptureResult> CaptureOnceInnerAsync(string? cameraId)
+    private static async Task<AmbientCaptureResult> CaptureOnceInnerAsync(
+        string? cameraId,
+        IReadOnlyList<AmbientCalibrationPoint>? calibration,
+        Func<CancellationToken, Task<float?>>? externalLuxReader,
+        CancellationToken ct)
     {
+        if (externalLuxReader is not null)
+        {
+            var externalLux = await externalLuxReader(ct);
+            if (externalLux is { } lux && lux >= 0f)
+            {
+                var luma = LuxToEquivalentLuma(lux);
+                var brightness = MapLumaToBrightness(luma, calibration);
+                return new AmbientCaptureResult(
+                    true,
+                    luma,
+                    brightness,
+                    $"Home Assistant sensor OK — {lux:F0} lux (~{brightness}%).");
+            }
+        }
+
+        if (string.IsNullOrEmpty(cameraId) && TryReadHardwareLightSensor(calibration) is { } sensorResult)
+            return sensorResult;
+
         try
         {
             var devices = await DeviceInformation.FindAllAsync(DeviceClass.VideoCapture);
             if (devices.Count == 0)
-                return new AmbientCaptureResult(false, null, null, "No camera detected by Windows.");
+                return new AmbientCaptureResult(false, null, null, "No light sensor or camera detected by Windows.");
 
             using var mediaCapture = new MediaCapture();
             var initSettings = new MediaCaptureInitializationSettings
@@ -166,7 +267,7 @@ public class AmbientLightSensor
                 var capturedPhoto = await lowLagCapture.CaptureAsync();
                 using var bitmap = capturedPhoto.Frame.SoftwareBitmap;
                 var luma = ComputeAverageLuma(bitmap);
-                var brightness = MapLumaToBrightness(luma);
+                var brightness = MapLumaToBrightness(luma, calibration);
                 return new AmbientCaptureResult(true, luma, brightness, $"Camera OK — measured brightness ~{brightness}%.");
             }
             finally
@@ -186,6 +287,34 @@ public class AmbientLightSensor
             return new AmbientCaptureResult(false, null, null, $"Capture failed: {ex.Message}");
         }
     }
+
+    private static AmbientCaptureResult? TryReadHardwareLightSensor(IReadOnlyList<AmbientCalibrationPoint>? calibration)
+    {
+        try
+        {
+            var sensor = LightSensor.GetDefault();
+            var reading = sensor?.GetCurrentReading();
+            if (reading is null)
+                return null;
+
+            var luma = LuxToEquivalentLuma(reading.IlluminanceInLux);
+            var brightness = MapLumaToBrightness(luma, calibration);
+            return new AmbientCaptureResult(
+                true,
+                luma,
+                brightness,
+                $"Light sensor OK — {reading.IlluminanceInLux:F0} lux (~{brightness}%).");
+        }
+        catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    internal static int LuxToEquivalentLuma(float lux) =>
+        lux <= 0
+            ? 0
+            : Math.Clamp((int)Math.Round(Math.Log10(1.0 + lux) / Math.Log10(2001.0) * 255.0), 0, 255);
 
     /// <summary>Cameras Windows currently exposes as video capture devices, for the Settings picker.</summary>
     public static async Task<List<(string Id, string Name)>> GetAvailableCamerasAsync()
@@ -257,15 +386,15 @@ public class AmbientLightSensor
     /// the current room light instead of switching Ambient off. Returns
     /// false (learns nothing) if there's no camera reading yet. Caller saves.
     /// </summary>
-    // ponytail: no lock -- the tray-scroll flush and the tick both run on
-    // the thread pool, but each only swaps whole immutable-ish values, and a
-    // lost race just costs one correction. Lock if corrections go missing.
     public bool Calibrate(int brightness)
     {
-        if (_smoothedLuma is not { } luma) return false;
-        _settings.AmbientCalibration = AddCalibrationPoint(_settings.AmbientCalibration, (int)Math.Round(luma), brightness);
-        _lastAppliedBrightness = brightness; // already applied by the caller -- don't re-apply on the next tick
-        return true;
+        lock (_stateLock)
+        {
+            if (_smoothedLuma is not { } luma) return false;
+            _settings.AmbientCalibration = AddCalibrationPoint(_settings.AmbientCalibration, (int)Math.Round(luma), brightness);
+            _lastAppliedBrightness = brightness; // already applied by the caller -- don't re-apply on the next tick
+            return true;
+        }
     }
 
     /// <summary>

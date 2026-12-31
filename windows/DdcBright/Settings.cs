@@ -9,23 +9,93 @@ public enum AutoBrightnessMode { Off, Schedule, Ambient }
 
 public enum ScheduleTransitionMode { Instant, Gradual }
 
+public enum ScheduleTimingMode { Fixed, Solar }
+
 public class Settings
 {
+    internal const int MinMonitorOffset = -50;
+    internal const int MaxMonitorOffset = 50;
+
     public ThemePreference Theme { get; set; } = ThemePreference.System;
 
     public AutoBrightnessMode AutoBrightnessMode { get; set; } = AutoBrightnessMode.Off;
+    public ScheduleTimingMode ScheduleTiming { get; set; } = ScheduleTimingMode.Fixed;
     public TimeOnly DayTime { get; set; } = new(8, 0);
     public TimeOnly NightTime { get; set; } = new(20, 0);
+    public double? SolarLatitude { get; set; }
+    public double? SolarLongitude { get; set; }
     public int DayBrightness { get; set; } = 80;
     public int NightBrightness { get; set; } = 30;
 
     public string? AmbientCameraId { get; set; } // null = system default camera
     public List<AmbientCalibrationPoint> AmbientCalibration { get; set; } = [];
 
+    public Dictionary<string, int> MonitorBrightnessOffsets { get; set; } = [];
+
+    public bool HotkeysEnabled { get; set; } = false;
+    public string BrightnessUpHotkey { get; set; } = "Ctrl+Alt+Up";
+    public string BrightnessDownHotkey { get; set; } = "Ctrl+Alt+Down";
+    public string ToggleAutoModeHotkey { get; set; } = "Ctrl+Alt+A";
+
+    public bool AllowSubZeroDimming { get; set; } = false;
+    public bool PreferHardwareColorTemp { get; set; } = false;
+    public bool ScheduleAdjustColorTemp { get; set; } = false;
+    public int DayColorTempKelvin { get; set; } = DisplayGamma.NeutralColorTempKelvin;
+    public int NightColorTempKelvin { get; set; } = 3800;
+    public int ManualColorTempKelvin { get; set; } = DisplayGamma.NeutralColorTempKelvin;
+    public string? ActiveSceneId { get; set; }
+    public bool PauseInFullscreen { get; set; } = false;
+    public List<AppLightingRule> AppRules { get; set; } = [];
+
     public bool SyncMonitors { get; set; } = false;
     public bool LaunchAtStartup { get; set; } = true;
     public ScheduleTransitionMode ScheduleTransition { get; set; } = ScheduleTransitionMode.Instant;
     public int TransitionMinutes { get; set; } = 30;
+
+    public bool RoomLightingEnabled { get; set; } = false;
+    public RoomLightingProvider RoomLightingProvider { get; set; } = RoomLightingProvider.Tapo;
+    public string TapoHost { get; set; } = string.Empty;
+    public string TapoEmail { get; set; } = string.Empty;
+    public string TapoPasswordProtected { get; set; } = string.Empty;
+    public string HomeAssistantUrl { get; set; } = string.Empty;
+    public string HomeAssistantTokenProtected { get; set; } = string.Empty;
+    public string HomeAssistantEntityId { get; set; } = string.Empty;
+    public string HomeAssistantLuxEntityId { get; set; } = string.Empty;
+    public string WledHost { get; set; } = string.Empty;
+    public bool RoomLightingApplyWithScenes { get; set; } = true;
+    public bool RoomLightingFollowSchedule { get; set; } = false;
+    public int DayLampBrightness { get; set; } = 0;
+    public int NightLampBrightness { get; set; } = 30;
+    public bool LocalApiEnabled { get; set; } = false;
+    public int LocalApiPort { get; set; } = LocalApiServer.DefaultPort;
+
+    internal string GetTapoPassword() => SecretProtector.Unprotect(TapoPasswordProtected);
+    internal void SetTapoPassword(string plaintext) => TapoPasswordProtected = SecretProtector.Protect(plaintext);
+    internal string GetHomeAssistantToken() => SecretProtector.Unprotect(HomeAssistantTokenProtected);
+    internal void SetHomeAssistantToken(string plaintext) => HomeAssistantTokenProtected = SecretProtector.Protect(plaintext);
+
+    internal int GetMonitorOffset(string deviceId) =>
+        MonitorBrightnessOffsets.TryGetValue(deviceId, out var offset)
+            ? Math.Clamp(offset, MinMonitorOffset, MaxMonitorOffset)
+            : 0;
+
+    internal void SetMonitorOffset(string deviceId, int offset)
+    {
+        var clamped = Math.Clamp(offset, MinMonitorOffset, MaxMonitorOffset);
+        if (clamped == 0)
+            MonitorBrightnessOffsets.Remove(deviceId);
+        else
+            MonitorBrightnessOffsets[deviceId] = clamped;
+    }
+
+    internal int GetEffectiveBrightness(string deviceId, int baseBrightness, bool allowSubZero = false) =>
+        ApplyMonitorOffset(baseBrightness, GetMonitorOffset(deviceId), allowSubZero);
+
+    internal static int ApplyMonitorOffset(int baseBrightness, int offset, bool allowSubZero = false)
+    {
+        var min = allowSubZero ? DimOverlayManager.MinSubZeroBrightness : 0;
+        return Math.Clamp(baseBrightness + Math.Clamp(offset, MinMonitorOffset, MaxMonitorOffset), min, 100);
+    }
 
     // DDCBRIGHT_SETTINGS_PATH lets DdcBright.UiTests point Save()/Load() at
     // an isolated file -- without it, every Settings instance (including a
@@ -66,14 +136,24 @@ public class Settings
 
     internal void Save(string path)
     {
+        var tempPath = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(path, json);
+            File.WriteAllText(tempPath, json);
+            File.Move(tempPath, path, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            try
+            {
+                if (File.Exists(tempPath))
+                    File.Delete(tempPath);
+            }
+            catch (Exception cleanupEx) when (cleanupEx is IOException or UnauthorizedAccessException)
+            {
+            }
         }
     }
 }

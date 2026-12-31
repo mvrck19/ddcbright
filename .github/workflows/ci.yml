@@ -30,8 +30,64 @@ jobs:
       - run: dotnet build windows/DdcBright/DdcBright.csproj -c Debug
       - run: dotnet test windows/DdcBright.Tests/DdcBright.Tests.csproj -c Debug
       - run: dotnet test windows/DdcBright.UiTests/DdcBright.UiTests.csproj -c Debug
+      - name: Dump crash log on UI test failure
+        if: failure()
+        shell: pwsh
+        run: |
+          if (Test-Path "$env:APPDATA\ddcbright\crash.log") {
+            Get-Content "$env:APPDATA\ddcbright\crash.log" | Out-Host
+          } else {
+            Write-Host "No crash.log present."
+          }
       # Compile-only: keeps the benchmark suite from bit-rotting into a
       # non-building state. Not run here -- BenchmarkDotNet's statistical
       # benchmarks are noisy on shared CI runners, so they're local/manual
       # only (see windows/DdcBright.Benchmarks/README.md).
       - run: dotnet build windows/DdcBright.Benchmarks/DdcBright.Benchmarks.csproj -c Release
+      - name: Publish portable exe
+        run: dotnet publish windows/DdcBright/DdcBright.csproj -c Release -r win-x64 -o publish-out
+      - name: Smoke test published exe
+        shell: pwsh
+        run: |
+          $smokeSettings = Join-Path $env:TEMP "ddcbright-ci-smoke.json"
+          '{"LaunchAtStartup":false}' | Set-Content $smokeSettings
+          $env:DDCBRIGHT_SETTINGS_PATH = $smokeSettings
+          Remove-Item "$env:APPDATA\ddcbright\crash.log" -ErrorAction SilentlyContinue
+
+          $resizeLog = Join-Path $env:TEMP "ddcbright_flyout_resize_test.txt"
+          Remove-Item $resizeLog -ErrorAction SilentlyContinue
+          $resizeProc = Start-Process -FilePath ".\publish-out\ddcbright.exe" -ArgumentList "--test-flyout-resize" -PassThru
+          if (-not $resizeProc.WaitForExit(15000)) {
+            Stop-Process -Id $resizeProc.Id -Force -ErrorAction SilentlyContinue
+            Write-Error "Published ddcbright.exe --test-flyout-resize timed out after 15s."
+            exit 1
+          }
+          if (-not (Test-Path $resizeLog)) {
+            Write-Error "Published ddcbright.exe --test-flyout-resize did not produce $resizeLog."
+            exit 1
+          }
+          $resizeOutput = Get-Content $resizeLog
+          $resizeOutput | Out-Host
+          if (($resizeOutput -match "RESULT: FAIL") -or -not ($resizeOutput -match "RESULT: PASS")) {
+            Write-Error "Published ddcbright.exe --test-flyout-resize failed."
+            exit 1
+          }
+
+          $proc = Start-Process -FilePath ".\publish-out\ddcbright.exe" -ArgumentList "--show" -PassThru
+          Start-Sleep -Seconds 3
+          $exited = $proc.HasExited
+          if (-not $exited) {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          }
+          if ($exited -or (Test-Path "$env:APPDATA\ddcbright\crash.log")) {
+            if (Test-Path "$env:APPDATA\ddcbright\crash.log") {
+              Get-Content "$env:APPDATA\ddcbright\crash.log" | Out-Host
+            }
+            Write-Error "Published ddcbright.exe failed startup smoke test (exited=$exited)."
+            exit 1
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ddcbright-portable-win-x64
+          path: publish-out/ddcbright.exe
+          retention-days: 14

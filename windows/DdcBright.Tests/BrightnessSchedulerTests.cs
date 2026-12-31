@@ -30,4 +30,131 @@ public class BrightnessSchedulerTests
     {
         Assert.Equal(expected, BrightnessScheduler.InterpolateBrightness(start, target, t));
     }
+
+    [Theory]
+    [InlineData(null, null, true, 80, ScheduleTransitionMode.Instant, false, nameof(ScheduleAction.ApplyImmediate))]
+    [InlineData(null, null, false, 30, ScheduleTransitionMode.Gradual, false, nameof(ScheduleAction.StartFade))]
+    [InlineData(true, 80, false, 30, ScheduleTransitionMode.Instant, false, nameof(ScheduleAction.ApplyImmediate))]
+    [InlineData(true, 80, false, 30, ScheduleTransitionMode.Gradual, false, nameof(ScheduleAction.StartFade))]
+    [InlineData(true, 80, true, 65, ScheduleTransitionMode.Instant, false, nameof(ScheduleAction.ApplyImmediate))]
+    [InlineData(true, 80, true, 65, ScheduleTransitionMode.Gradual, false, nameof(ScheduleAction.ApplyImmediate))]
+    [InlineData(true, 80, true, 65, ScheduleTransitionMode.Gradual, true, nameof(ScheduleAction.RetargetFade))]
+    [InlineData(true, 80, true, 80, ScheduleTransitionMode.Instant, true, nameof(ScheduleAction.ApplyImmediate))]
+    [InlineData(true, 80, true, 80, ScheduleTransitionMode.Instant, false, nameof(ScheduleAction.None))]
+    [InlineData(true, 80, true, 80, ScheduleTransitionMode.Gradual, true, nameof(ScheduleAction.None))]
+    public void DecideAction_HandlesTransitionsAndLiveTargetEdits(
+        bool? lastAppliedIsDay,
+        int? lastAppliedTarget,
+        bool isDay,
+        int target,
+        ScheduleTransitionMode transition,
+        bool fadeInProgress,
+        string expected)
+    {
+        Assert.Equal(Enum.Parse<ScheduleAction>(expected), BrightnessScheduler.DecideAction(
+            lastAppliedIsDay, lastAppliedTarget, isDay, target, transition, fadeInProgress));
+    }
+
+    [Fact]
+    public void GetEffectiveScheduleTimes_ReturnsFixedTimes_WhenTimingIsFixed()
+    {
+        var settings = new Settings
+        {
+            ScheduleTiming = ScheduleTimingMode.Fixed,
+            DayTime = new TimeOnly(8, 0),
+            NightTime = new TimeOnly(20, 0),
+            SolarLatitude = 37.9838,
+            SolarLongitude = 23.7275,
+        };
+
+        var (day, night, usedSolar) = BrightnessScheduler.GetEffectiveScheduleTimes(
+            settings, new DateOnly(2026, 12, 31), TimeSpan.FromHours(2));
+
+        Assert.False(usedSolar);
+        Assert.Equal(new TimeOnly(8, 0), day);
+        Assert.Equal(new TimeOnly(20, 0), night);
+    }
+
+    [Fact]
+    public void GetEffectiveScheduleTimes_ReturnsSunriseAndSunset_WhenSolarHasValidCoordinates()
+    {
+        var settings = new Settings
+        {
+            ScheduleTiming = ScheduleTimingMode.Solar,
+            SolarLatitude = 37.9838,
+            SolarLongitude = 23.7275,
+        };
+
+        var (day, night, usedSolar) = BrightnessScheduler.GetEffectiveScheduleTimes(
+            settings, new DateOnly(2026, 12, 31), TimeSpan.FromHours(2));
+
+        Assert.True(usedSolar);
+        Assert.Equal(new TimeOnly(7, 41), day);
+        Assert.Equal(new TimeOnly(17, 15), night);
+    }
+
+    [Fact]
+    public void GetEffectiveScheduleTimes_FallsBackToFixed_WhenSolarCoordinatesMissingOrPolar()
+    {
+        var missing = new Settings
+        {
+            ScheduleTiming = ScheduleTimingMode.Solar,
+            DayTime = new TimeOnly(7, 30),
+            NightTime = new TimeOnly(21, 0),
+        };
+        var (missingDay, missingNight, missingUsedSolar) = BrightnessScheduler.GetEffectiveScheduleTimes(
+            missing, new DateOnly(2026, 12, 31), TimeSpan.FromHours(2));
+        Assert.False(missingUsedSolar);
+        Assert.Equal(new TimeOnly(7, 30), missingDay);
+        Assert.Equal(new TimeOnly(21, 0), missingNight);
+
+        var polar = new Settings
+        {
+            ScheduleTiming = ScheduleTimingMode.Solar,
+            SolarLatitude = 69.6492,
+            SolarLongitude = 18.9553,
+            DayTime = new TimeOnly(7, 30),
+            NightTime = new TimeOnly(21, 0),
+        };
+        var (polarDay, polarNight, polarUsedSolar) = BrightnessScheduler.GetEffectiveScheduleTimes(
+            polar, new DateOnly(2026, 6, 21), TimeSpan.FromHours(2));
+        Assert.False(polarUsedSolar);
+        Assert.Equal(new TimeOnly(7, 30), polarDay);
+        Assert.Equal(new TimeOnly(21, 0), polarNight);
+    }
+
+    [Theory]
+    [InlineData(false, true, null, 30, false)]
+    [InlineData(true, false, null, 30, false)]
+    [InlineData(true, true, null, 30, true)]
+    [InlineData(true, true, 30, 30, false)]
+    [InlineData(true, true, 30, 0, true)]
+    public void ShouldEmitScheduleLamp_RespectsFlagsAndDeduplicates(
+        bool roomLightingEnabled,
+        bool followSchedule,
+        int? lastApplied,
+        int target,
+        bool expected)
+    {
+        Assert.Equal(expected, BrightnessScheduler.ShouldEmitScheduleLamp(
+            roomLightingEnabled, followSchedule, lastApplied, target));
+    }
+
+    [Theory]
+    [InlineData(null, 20, 30, false, true)]
+    [InlineData(20, 22, 30, false, false)]
+    [InlineData(20, 25, 30, false, true)]
+    [InlineData(28, 30, 30, false, true)]
+    [InlineData(30, 30, 30, false, false)]
+    [InlineData(30, 30, 30, true, true)]
+    public void ShouldEmitFadeLamp_ThrottlesIntermediateStepsAndAlwaysEmitsFinal(
+        int? lastSent,
+        int interpolated,
+        int target,
+        bool isFinal,
+        bool expected)
+    {
+        Assert.Equal(expected, BrightnessScheduler.ShouldEmitFadeLamp(
+            lastSent, interpolated, target, isFinal));
+    }
 }

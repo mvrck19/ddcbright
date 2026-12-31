@@ -9,18 +9,40 @@ internal static class AutoModeStatus
 {
     public static string GetText(Settings settings)
     {
-        return settings.AutoBrightnessMode switch
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var utcOffset = TimeZoneInfo.Local.GetUtcOffset(new DateTime(today.Year, today.Month, today.Day, 12, 0, 0));
+        return GetText(settings, today, utcOffset);
+    }
+
+    internal static string GetText(Settings settings, DateOnly date, TimeSpan utcOffset)
+    {
+        switch (settings.AutoBrightnessMode)
         {
-            AutoBrightnessMode.Off => "Adjust brightness manually.",
-            AutoBrightnessMode.Schedule => settings.ScheduleTransition == ScheduleTransitionMode.Gradual
-                ? $"Fades to {settings.NightBrightness}% over {settings.TransitionMinutes} min starting at {Format(settings.NightTime)}, " +
-                  $"and to {settings.DayBrightness}% over {settings.TransitionMinutes} min starting at {Format(settings.DayTime)}."
-                : $"Dims to {settings.NightBrightness}% at {Format(settings.NightTime)}, brightens to {settings.DayBrightness}% at {Format(settings.DayTime)}.",
-            AutoBrightnessMode.Ambient =>
-                $"Samples your webcam every {AmbientLightSensor.SampleIntervalSeconds} seconds to match the room's light. " +
-                "Adjust brightness to teach it what you prefer.",
-            _ => string.Empty,
-        };
+            case AutoBrightnessMode.Off:
+                return "Adjust brightness manually.";
+            case AutoBrightnessMode.Schedule:
+                var (day, night, usedSolar) = BrightnessScheduler.GetEffectiveScheduleTimes(settings, date, utcOffset);
+                if (settings.ScheduleTiming == ScheduleTimingMode.Solar)
+                {
+                    if (!usedSolar)
+                        return $"Set your location in Settings to follow sunrise and sunset (using {Format(day)} / {Format(night)}).";
+
+                    return settings.ScheduleTransition == ScheduleTransitionMode.Gradual
+                        ? $"Fades to {settings.NightBrightness}% over {settings.TransitionMinutes} min at sunset ({Format(night)}), " +
+                          $"and to {settings.DayBrightness}% at sunrise ({Format(day)})."
+                        : $"Dims to {settings.NightBrightness}% at sunset ({Format(night)}), brightens to {settings.DayBrightness}% at sunrise ({Format(day)}).";
+                }
+
+                return settings.ScheduleTransition == ScheduleTransitionMode.Gradual
+                    ? $"Fades to {settings.NightBrightness}% over {settings.TransitionMinutes} min starting at {Format(night)}, " +
+                      $"and to {settings.DayBrightness}% over {settings.TransitionMinutes} min starting at {Format(day)}."
+                    : $"Dims to {settings.NightBrightness}% at {Format(night)}, brightens to {settings.DayBrightness}% at {Format(day)}.";
+            case AutoBrightnessMode.Ambient:
+                return $"Uses your light sensor or webcam every {AmbientLightSensor.SampleIntervalSeconds} seconds to match the room's light. " +
+                       "Adjust brightness to teach it what you prefer.";
+            default:
+                return string.Empty;
+        }
     }
 
     private static string Format(TimeOnly time) => time.ToString("h:mm tt");
