@@ -246,10 +246,13 @@ public partial class App : System.Windows.Application
             }
             NotifyBrightnessUpdated(firstReading ?? 50, onlyIfUnset: true);
 
-            foreach (var monitor in monitors)
+            if (_settings.PreferHardwareColorTemp)
             {
-                if (!monitor.IsInternal)
-                    _ = MonitorControl.GetCapabilities(monitor);
+                foreach (var monitor in monitors)
+                {
+                    if (!monitor.IsInternal)
+                        _ = MonitorControl.GetCapabilities(monitor);
+                }
             }
 
             if (_settings.ManualColorTempKelvin < DisplayGamma.NeutralColorTempKelvin
@@ -453,7 +456,19 @@ public partial class App : System.Windows.Application
             return;
 
         var kelvin = _currentColorTempKelvin;
-        _ = Task.Run(() => _displayController.SetAllMonitorsColorTemp(_settings!, kelvin));
+        var settings = _settings!;
+        _ = Task.Run(() =>
+        {
+            if (settings.PreferHardwareColorTemp)
+            {
+                foreach (var monitor in MonitorControl.GetMonitors())
+                {
+                    if (!monitor.IsInternal)
+                        _ = MonitorControl.GetCapabilities(monitor);
+                }
+            }
+            _displayController.SetAllMonitorsColorTemp(settings, kelvin);
+        });
     }
 
     private void OnAppRuleMatchChanged(AppRuleMatch? match)
