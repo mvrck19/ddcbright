@@ -1,3 +1,4 @@
+using System.IO;
 using System.Management;
 using System.Runtime.InteropServices;
 
@@ -38,7 +39,7 @@ internal static class WmiBrightness
                 }
             }
         }
-        catch (Exception ex) when (ex is ManagementException or COMException or UnauthorizedAccessException or PlatformNotSupportedException)
+        catch (Exception ex) when (ex is ManagementException or COMException or UnauthorizedAccessException or PlatformNotSupportedException or TypeInitializationException or DllNotFoundException or FileNotFoundException)
         {
             return [];
         }
@@ -67,7 +68,7 @@ internal static class WmiBrightness
                 }
             }
         }
-        catch (Exception ex) when (ex is ManagementException or COMException or UnauthorizedAccessException or PlatformNotSupportedException)
+        catch (Exception ex) when (ex is ManagementException or COMException or UnauthorizedAccessException or PlatformNotSupportedException or TypeInitializationException or DllNotFoundException or FileNotFoundException)
         {
             return null;
         }
@@ -98,7 +99,7 @@ internal static class WmiBrightness
                 }
             }
         }
-        catch (Exception ex) when (ex is ManagementException or COMException or UnauthorizedAccessException or PlatformNotSupportedException)
+        catch (Exception ex) when (ex is ManagementException or COMException or UnauthorizedAccessException or PlatformNotSupportedException or TypeInitializationException or DllNotFoundException or FileNotFoundException)
         {
             return false;
         }

@@ -140,7 +140,11 @@ public partial class App : System.Windows.Application
         // Reconciled on every startup, not just when the Settings toggle is
         // clicked -- also cleans up the Run key for anyone who had it
         // registered under an older version (always-on) and then turns it off.
-        if (_settings.LaunchAtStartup) Autostart.Register(); else Autostart.Unregister();
+        // Skip during isolated test runs (DDCBRIGHT_SETTINGS_PATH set).
+        if (Environment.GetEnvironmentVariable("DDCBRIGHT_SETTINGS_PATH") is null)
+        {
+            if (_settings.LaunchAtStartup) Autostart.Register(); else Autostart.Unregister();
+        }
 
         _displayController = new DisplayController();
         _roomLighting = new RoomLightingController(_settings);

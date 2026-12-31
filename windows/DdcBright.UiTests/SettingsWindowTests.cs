@@ -179,13 +179,13 @@ public class SettingsWindowTests
     }
 
     [Fact]
-    public void LaunchingWithShow_OpensFlyoutWithSceneAndWarmthControls()
+    public void FullStartupWithSettings_InitializesAppAndShowsSettingsWindow()
     {
-        using var app = DdcBrightApp.Launch("--show");
+        using var app = DdcBrightApp.Launch("--settings");
         var window = app.MainWindow;
 
-        Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("SceneDayBtn")));
-        Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("WarmthSlider")));
+        Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("AutoOffBtn")));
+        Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("RoomLightingEnabledToggle")));
     }
 
     private static void ScrollIntoViewport(Window window, AutomationElement element)
