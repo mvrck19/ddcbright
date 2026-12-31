@@ -176,6 +176,7 @@ internal sealed class GlobalHotkeyManager : IDisposable
         var parameters = new HwndSourceParameters("DdcBrightHotkeys")
         {
             ParentWindow = HwndMessage,
+            WindowStyle = 0,
             Width = 0,
             Height = 0,
         };

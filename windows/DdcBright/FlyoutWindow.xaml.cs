@@ -26,8 +26,12 @@ public partial class FlyoutWindow : FluentWindow
 
     public FlyoutWindow(Settings settings)
     {
-        InitializeComponent();
         _settings = settings;
+        _suppressWarmthEvent = true;
+        _suppressLampEvent = true;
+        InitializeComponent();
+        _suppressWarmthEvent = false;
+        _suppressLampEvent = false;
         ApplicationThemeManager.Apply(this);
         _lastAppliedTheme = _settings.Theme;
     }
@@ -373,7 +377,7 @@ public partial class FlyoutWindow : FluentWindow
 
     private void WarmthSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_suppressWarmthEvent)
+        if (_suppressWarmthEvent || !IsInitialized)
             return;
 
         var kelvin = ((int)Math.Round(e.NewValue / 50.0)) * 50;
@@ -401,7 +405,7 @@ public partial class FlyoutWindow : FluentWindow
 
     private void RoomLampSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_suppressLampEvent)
+        if (_suppressLampEvent || !IsInitialized)
             return;
 
         _lampUserInteracted = true;
@@ -418,7 +422,7 @@ public partial class FlyoutWindow : FluentWindow
 
     private void RoomLampPowerToggle_Click(object sender, RoutedEventArgs e)
     {
-        if (_suppressLampEvent)
+        if (_suppressLampEvent || !IsInitialized)
             return;
 
         _lampUserInteracted = true;

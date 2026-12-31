@@ -178,6 +178,16 @@ public class SettingsWindowTests
         Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("HaEntityBox")));
     }
 
+    [Fact]
+    public void LaunchingWithShow_OpensFlyoutWithSceneAndWarmthControls()
+    {
+        using var app = DdcBrightApp.Launch("--show");
+        var window = app.MainWindow;
+
+        Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("SceneDayBtn")));
+        Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("WarmthSlider")));
+    }
+
     private static void ScrollIntoViewport(Window window, AutomationElement element)
     {
         var scrollViewer = window.FindFirstDescendant(cf => cf.ByAutomationId("SettingsScrollViewer"));

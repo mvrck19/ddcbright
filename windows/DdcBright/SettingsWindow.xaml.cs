@@ -19,8 +19,8 @@ public partial class SettingsWindow : FluentWindow
 
     public SettingsWindow(Settings settings)
     {
-        InitializeComponent();
         _settings = settings;
+        InitializeComponent();
         ApplicationThemeManager.Apply(this);
 
         SegmentedControlHelper.SetSelected(ThemeButtons, (int)_settings.Theme);
