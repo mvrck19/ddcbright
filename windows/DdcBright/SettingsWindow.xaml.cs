@@ -204,10 +204,39 @@ public partial class SettingsWindow : FluentWindow
         var result = await AmbientLightSensor.CaptureOnceAsync(
             _settings.AmbientCameraId,
             calibration: _settings.AmbientCalibration,
-            externalLuxReader: luxReader);
+            externalLuxReader: luxReader,
+            maxBrightness: _settings.AmbientMaxBrightness,
+            bias: _settings.AmbientBrightnessBias);
         AmbientTestResultText.Text = result.Message;
 
         AmbientTestButton.IsEnabled = true;
+    }
+
+    private void AmbientMaxBrightnessDown_Click(object sender, RoutedEventArgs e) => AdjustAmbientMaxBrightness(-5);
+    private void AmbientMaxBrightnessUp_Click(object sender, RoutedEventArgs e) => AdjustAmbientMaxBrightness(5);
+    private void AmbientBiasDown_Click(object sender, RoutedEventArgs e) => AdjustAmbientBias(-5);
+    private void AmbientBiasUp_Click(object sender, RoutedEventArgs e) => AdjustAmbientBias(5);
+
+    private void AdjustAmbientMaxBrightness(int delta)
+    {
+        _settings.AmbientMaxBrightness = Math.Clamp(
+            _settings.AmbientMaxBrightness + delta,
+            AmbientLightSensor.MinMaxBrightness,
+            100);
+        _settings.Save();
+        RefreshScheduleFields();
+        NotifyAmbientChangedIfActive();
+    }
+
+    private void AdjustAmbientBias(int delta)
+    {
+        _settings.AmbientBrightnessBias = Math.Clamp(
+            _settings.AmbientBrightnessBias + delta,
+            AmbientLightSensor.MinBias,
+            AmbientLightSensor.MaxBias);
+        _settings.Save();
+        RefreshScheduleFields();
+        NotifyAmbientChangedIfActive();
     }
 
     private void AmbientResetButton_Click(object sender, RoutedEventArgs e)
@@ -215,6 +244,13 @@ public partial class SettingsWindow : FluentWindow
         _settings.AmbientCalibration = [];
         _settings.Save();
         RefreshScheduleFields();
+        NotifyAmbientChangedIfActive();
+    }
+
+    private void NotifyAmbientChangedIfActive(bool reapplyLamp = false)
+    {
+        if (_settings.AutoBrightnessMode == AutoBrightnessMode.Ambient)
+            ((App)System.Windows.Application.Current).NotifyAmbientSettingsChanged(reapplyLamp);
     }
 
     private void RefreshScheduleFields()
@@ -229,6 +265,8 @@ public partial class SettingsWindow : FluentWindow
         NightBrightnessLabel.Text = $"{_settings.NightBrightness}%";
         TransitionMinutesLabel.Text = $"{_settings.TransitionMinutes} min";
         NightColorTempLabel.Text = $"{_settings.NightColorTempKelvin}K";
+        AmbientMaxBrightnessLabel.Text = $"{Math.Clamp(_settings.AmbientMaxBrightness, AmbientLightSensor.MinMaxBrightness, 100)}%";
+        AmbientBiasLabel.Text = FormatOffset(Math.Clamp(_settings.AmbientBrightnessBias, AmbientLightSensor.MinBias, AmbientLightSensor.MaxBias));
         AutoModeStatusText.Text = AutoModeStatus.GetText(_settings, today, utcOffset);
 
         if (_settings.ScheduleTiming == ScheduleTimingMode.Solar)
@@ -242,7 +280,7 @@ public partial class SettingsWindow : FluentWindow
 
         var learned = _settings.AmbientCalibration.Count;
         AmbientCalibrationText.Text = learned == 0
-            ? "No adjustments learned yet."
+            ? "No adjustments learned yet — drag a brightness slider while Ambient is on to teach it."
             : $"Learned from {learned} adjustment{(learned == 1 ? "" : "s")}.";
         AmbientResetButton.IsEnabled = learned > 0;
     }
@@ -694,6 +732,11 @@ public partial class SettingsWindow : FluentWindow
         RoomLightingScheduleRow.Visibility = _settings.RoomLightingFollowSchedule ? Visibility.Visible : Visibility.Collapsed;
         DayLampLabel.Text = FormatLampLevel(_settings.DayLampBrightness);
         NightLampLabel.Text = FormatLampLevel(_settings.NightLampBrightness);
+        RoomLightingAmbientToggle.IsChecked = _settings.RoomLightingFollowAmbient;
+        RoomLightingAmbientRow.Visibility = _settings.RoomLightingFollowAmbient ? Visibility.Visible : Visibility.Collapsed;
+        AmbientBrightLampLabel.Text = FormatLampLevel(_settings.AmbientLampBrightBrightness);
+        AmbientDarkLampLabel.Text = FormatLampLevel(_settings.AmbientLampDarkBrightness);
+        AmbientLampThresholdLabel.Text = $"{Math.Clamp(_settings.AmbientLampThresholdPercent, AmbientLampEvaluator.MinDarkThresholdPercent, AmbientLampEvaluator.MaxDarkThresholdPercent)}%";
 
         LocalApiEnabledToggle.IsChecked = _settings.LocalApiEnabled;
         LocalApiConfigRow.Visibility = _settings.LocalApiEnabled ? Visibility.Visible : Visibility.Collapsed;
@@ -732,6 +775,7 @@ public partial class SettingsWindow : FluentWindow
         _settings.RoomLightingEnabled = RoomLightingEnabledToggle.IsChecked == true;
         _settings.Save();
         RefreshRoomLightingUi();
+        RefreshScheduleFields();
         ((App)System.Windows.Application.Current).OnRoomLightingSettingsChanged();
     }
 
@@ -782,10 +826,26 @@ public partial class SettingsWindow : FluentWindow
         ((App)System.Windows.Application.Current).OnRoomLightingSettingsChanged();
     }
 
+    private void RoomLightingAmbientToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.RoomLightingFollowAmbient = RoomLightingAmbientToggle.IsChecked == true;
+        _settings.Save();
+        RefreshRoomLightingUi();
+        RefreshScheduleFields();
+        ((App)System.Windows.Application.Current).OnRoomLightingSettingsChanged();
+    }
+
     private void DayLampDown_Click(object sender, RoutedEventArgs e) => AdjustDayLamp(-5);
     private void DayLampUp_Click(object sender, RoutedEventArgs e) => AdjustDayLamp(5);
     private void NightLampDown_Click(object sender, RoutedEventArgs e) => AdjustNightLamp(-5);
     private void NightLampUp_Click(object sender, RoutedEventArgs e) => AdjustNightLamp(5);
+
+    private void AmbientBrightLampDown_Click(object sender, RoutedEventArgs e) => AdjustAmbientBrightLamp(-5);
+    private void AmbientBrightLampUp_Click(object sender, RoutedEventArgs e) => AdjustAmbientBrightLamp(5);
+    private void AmbientDarkLampDown_Click(object sender, RoutedEventArgs e) => AdjustAmbientDarkLamp(-5);
+    private void AmbientDarkLampUp_Click(object sender, RoutedEventArgs e) => AdjustAmbientDarkLamp(5);
+    private void AmbientLampThresholdDown_Click(object sender, RoutedEventArgs e) => AdjustAmbientLampThreshold(-5);
+    private void AmbientLampThresholdUp_Click(object sender, RoutedEventArgs e) => AdjustAmbientLampThreshold(5);
 
     private void AdjustDayLamp(int delta)
     {
@@ -801,6 +861,33 @@ public partial class SettingsWindow : FluentWindow
         _settings.Save();
         RefreshRoomLightingUi();
         NotifyScheduleChangedIfActive(forceReapply: true);
+    }
+
+    private void AdjustAmbientBrightLamp(int delta)
+    {
+        _settings.AmbientLampBrightBrightness = Math.Clamp(_settings.AmbientLampBrightBrightness + delta, 0, 100);
+        _settings.Save();
+        RefreshRoomLightingUi();
+        NotifyAmbientChangedIfActive(reapplyLamp: true);
+    }
+
+    private void AdjustAmbientDarkLamp(int delta)
+    {
+        _settings.AmbientLampDarkBrightness = Math.Clamp(_settings.AmbientLampDarkBrightness + delta, 0, 100);
+        _settings.Save();
+        RefreshRoomLightingUi();
+        NotifyAmbientChangedIfActive(reapplyLamp: true);
+    }
+
+    private void AdjustAmbientLampThreshold(int delta)
+    {
+        _settings.AmbientLampThresholdPercent = Math.Clamp(
+            _settings.AmbientLampThresholdPercent + delta,
+            AmbientLampEvaluator.MinDarkThresholdPercent,
+            AmbientLampEvaluator.MaxDarkThresholdPercent);
+        _settings.Save();
+        RefreshRoomLightingUi();
+        NotifyAmbientChangedIfActive(reapplyLamp: true);
     }
 
     private void LocalApiEnabledToggle_Click(object sender, RoutedEventArgs e)

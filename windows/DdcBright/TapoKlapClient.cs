@@ -18,10 +18,11 @@ namespace DdcBright;
 internal sealed class TapoKlapClient : ILampClient
 {
     private const string SessionCookieName = "TP_SESSIONID";
-    private const string ThirdPartyHelpMessage =
-        "Tapo rejected local access (HTTP 403). In the Tapo app, open Me → Third-Party Services → enable Third-Party Compatibility, then retry.";
     private const string AuthFailedMessage =
-        "Tapo authentication failed — check your TP-Link account email and password.";
+        "Tapo authentication failed — check your TP-Link account email and password. If you signed up with Google/Apple, set a password via Forgot Password in the Tapo app.";
+
+    private static string FormatForbiddenMessage(string step) =>
+        $"Tapo rejected local access during {step} (HTTP 403). In the Tapo app, toggle Me → Third-Party Services → Third-Party Compatibility off and back on, then retry.";
 
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(5);
 
@@ -279,7 +280,7 @@ internal sealed class TapoKlapClient : ILampClient
                 if (attempt == 0)
                     continue;
 
-                return RawCommandResult.Fail(ThirdPartyHelpMessage);
+                return RawCommandResult.Fail(FormatForbiddenMessage("request"));
             }
 
             if (!response.IsSuccessStatusCode)
@@ -316,7 +317,7 @@ internal sealed class TapoKlapClient : ILampClient
         using var hs1Response = await _httpClient.SendAsync(hs1Request, ct).ConfigureAwait(false);
 
         if (hs1Response.StatusCode == HttpStatusCode.Forbidden)
-            return ThirdPartyHelpMessage;
+            return FormatForbiddenMessage("handshake1");
 
         if (!hs1Response.IsSuccessStatusCode)
             return $"Tapo handshake1 failed (HTTP {(int)hs1Response.StatusCode}). Ensure the IP points to a Tapo device.";
@@ -361,7 +362,7 @@ internal sealed class TapoKlapClient : ILampClient
         using var hs2Response = await _httpClient.SendAsync(hs2Request, ct).ConfigureAwait(false);
 
         if (hs2Response.StatusCode == HttpStatusCode.Forbidden)
-            return ThirdPartyHelpMessage;
+            return FormatForbiddenMessage("handshake2");
 
         if (!hs2Response.IsSuccessStatusCode)
             return $"Tapo handshake2 failed (HTTP {(int)hs2Response.StatusCode}).";
