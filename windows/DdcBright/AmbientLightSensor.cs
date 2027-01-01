@@ -28,7 +28,11 @@ public record AmbientCalibrationPoint(int Luma, int Brightness);
 public class AmbientLightSensor
 {
     internal const int SampleIntervalSeconds = 30;
-    internal const int MinBrightness = 10; // uncalibrated floor; a learned correction can go down to 0
+    internal const int MinBrightness = 10; // uncalibrated floor; a learned correction or negative bias can go down to 0
+    internal const int DefaultMaxBrightness = 70;
+    internal const int MinMaxBrightness = 20;
+    internal const int MinBias = -40;
+    internal const int MaxBias = 40;
     private const int SameLightLevelLuma = 10; // a new correction this close to an old one replaces it
     private const int ChangeThreshold = 5; // ignore small fluctuations
     private const double SmoothingAlpha = 0.3; // EMA weight for each new sample
@@ -55,10 +59,13 @@ public class AmbientLightSensor
     private readonly DisplayController? _displayController;
     private readonly Func<CancellationToken, Task<float?>>? _externalLuxReader;
     private readonly Func<bool>? _isInLampCooldown;
+    private readonly Action<int>? _onLampBrightnessApplied;
+    private readonly AmbientLampEvaluator _lampEvaluator = new();
     private readonly object _stateLock = new();
     private System.Threading.Timer? _timer;
     private int _lastAppliedBrightness = -1;
     private double? _smoothedLuma;
+    private int? _lastRawLuma;
     private bool _running;
 
     public AmbientLightSensor(
@@ -66,13 +73,15 @@ public class AmbientLightSensor
         Action<int>? onBrightnessApplied = null,
         DisplayController? displayController = null,
         Func<CancellationToken, Task<float?>>? externalLuxReader = null,
-        Func<bool>? isInLampCooldown = null)
+        Func<bool>? isInLampCooldown = null,
+        Action<int>? onLampBrightnessApplied = null)
     {
         _settings = settings;
         _onBrightnessApplied = onBrightnessApplied;
         _displayController = displayController;
         _externalLuxReader = externalLuxReader;
         _isInLampCooldown = isInLampCooldown;
+        _onLampBrightnessApplied = onLampBrightnessApplied;
     }
 
     public void Start()
@@ -82,6 +91,8 @@ public class AmbientLightSensor
         {
             _lastAppliedBrightness = -1;
             _smoothedLuma = null;
+            _lastRawLuma = null;
+            _lampEvaluator.Reset();
         }
         _timer = new System.Threading.Timer(
             _ => _ = TickAsync(), null, TimeSpan.Zero, TimeSpan.FromSeconds(SampleIntervalSeconds));
@@ -108,51 +119,146 @@ public class AmbientLightSensor
             }
 
             List<AmbientCalibrationPoint> calibrationSnapshot;
+            int maxBrightness;
+            int bias;
             lock (_stateLock)
+            {
                 calibrationSnapshot = [.. _settings.AmbientCalibration];
+                maxBrightness = _settings.AmbientMaxBrightness;
+                bias = _settings.AmbientBrightnessBias;
+            }
 
-            var result = await CaptureOnceAsync(_settings.AmbientCameraId, "tick", calibrationSnapshot, _externalLuxReader);
+            var result = await CaptureOnceAsync(
+                _settings.AmbientCameraId,
+                "tick",
+                calibrationSnapshot,
+                _externalLuxReader,
+                maxBrightness,
+                bias);
             if (!result.Success || result.Luma is not { } luma)
                 return;
 
             double smoothed;
             int brightness;
             int lastApplied;
+            bool applyMonitor;
+            int? lampTarget = null;
+            bool? lampIsDark = null;
+            int lampBoost = 0;
             lock (_stateLock)
             {
                 // Smooth across ticks (EMA) rather than reacting to a single
                 // noisy frame -- the dead-band below then avoids redundant DDC
                 // writes once the smoothed value has settled.
                 _smoothedLuma = _smoothedLuma is { } prev ? prev * (1 - SmoothingAlpha) + luma * SmoothingAlpha : luma;
+                _lastRawLuma = luma;
                 smoothed = _smoothedLuma.Value;
-                brightness = MapLumaToBrightness((int)Math.Round(smoothed), _settings.AmbientCalibration);
+                var roundedSmoothed = (int)Math.Round(smoothed);
+                brightness = MapLumaToBrightness(
+                    roundedSmoothed,
+                    _settings.AmbientCalibration,
+                    _settings.AmbientMaxBrightness,
+                    _settings.AmbientBrightnessBias);
                 lastApplied = _lastAppliedBrightness;
 
-                if (lastApplied >= 0 && Math.Abs(brightness - lastApplied) < ChangeThreshold)
-                {
-                    Log($"tick  smoothed={smoothed:F0} brightness={brightness}% SKIPPED (within {ChangeThreshold}% of last applied {lastApplied}%)");
-                    return;
-                }
+                applyMonitor = lastApplied < 0 || Math.Abs(brightness - lastApplied) >= ChangeThreshold;
+                if (applyMonitor)
+                    _lastAppliedBrightness = brightness;
 
-                _lastAppliedBrightness = brightness;
+                if (_settings.RoomLightingEnabled && _settings.RoomLightingFollowAmbient && _onLampBrightnessApplied is not null)
+                {
+                    lampTarget = _lampEvaluator.Evaluate(
+                        roundedSmoothed,
+                        luma,
+                        _settings.AmbientLampThresholdPercent,
+                        _settings.AmbientLampBrightBrightness,
+                        _settings.AmbientLampDarkBrightness);
+                    lampIsDark = _lampEvaluator.IsDark;
+                    lampBoost = _lampEvaluator.MeasuredLampBoostLuma;
+                }
             }
 
-            if (_displayController is not null)
+            if (applyMonitor)
             {
-                _displayController.SetAllMonitorsBrightness(_settings, brightness);
+                ApplyMonitorBrightness(brightness);
+                _onBrightnessApplied?.Invoke(brightness);
+                Log($"tick  smoothed={smoothed:F0} brightness={brightness}% APPLIED");
             }
             else
             {
-                foreach (var monitor in MonitorControl.GetMonitors())
-                    MonitorControl.SetBrightness(monitor, _settings.GetEffectiveBrightness(monitor.DeviceId, brightness));
+                Log($"tick  smoothed={smoothed:F0} brightness={brightness}% SKIPPED (within {ChangeThreshold}% of last applied {lastApplied}%)");
             }
-            _onBrightnessApplied?.Invoke(brightness);
-            Log($"tick  smoothed={smoothed:F0} brightness={brightness}% APPLIED");
+
+            if (lampTarget is { } targetLamp)
+            {
+                _onLampBrightnessApplied?.Invoke(targetLamp);
+                Log($"tick  lamp={targetLamp}% (dark={lampIsDark}, boost={lampBoost}) APPLIED");
+            }
         }
         finally
         {
             _running = false;
         }
+    }
+
+    public void NotifySettingsChanged(bool reapplyLamp = false)
+    {
+        if (_timer is null)
+            return;
+
+        var applyMonitor = false;
+        var brightness = 0;
+        int? lampTarget = null;
+        lock (_stateLock)
+        {
+            if (reapplyLamp && !(_settings.RoomLightingEnabled && _settings.RoomLightingFollowAmbient))
+                _lampEvaluator.Reset();
+
+            if (_smoothedLuma is not { } smoothed)
+                return;
+
+            var roundedSmoothed = (int)Math.Round(smoothed);
+            brightness = MapLumaToBrightness(
+                roundedSmoothed,
+                _settings.AmbientCalibration,
+                _settings.AmbientMaxBrightness,
+                _settings.AmbientBrightnessBias);
+            if (brightness != _lastAppliedBrightness)
+            {
+                _lastAppliedBrightness = brightness;
+                applyMonitor = true;
+            }
+
+            if (reapplyLamp && _settings.RoomLightingEnabled && _settings.RoomLightingFollowAmbient && _onLampBrightnessApplied is not null)
+            {
+                lampTarget = _lampEvaluator.Evaluate(
+                    roundedSmoothed,
+                    _lastRawLuma ?? roundedSmoothed,
+                    _settings.AmbientLampThresholdPercent,
+                    _settings.AmbientLampBrightBrightness,
+                    _settings.AmbientLampDarkBrightness,
+                    forceReapply: true);
+            }
+        }
+
+        if (applyMonitor)
+        {
+            var applied = brightness;
+            _ = Task.Run(() =>
+            {
+                ApplyMonitorBrightness(applied);
+                _onBrightnessApplied?.Invoke(applied);
+            });
+        }
+
+        if (lampTarget is { } targetLamp)
+            _onLampBrightnessApplied?.Invoke(targetLamp);
+    }
+
+    public void NotifyManualLampOverride()
+    {
+        lock (_stateLock)
+            _lampEvaluator.NotifyManualOverride();
     }
 
     public void ReapplyLastBrightness()
@@ -161,25 +267,43 @@ public class AmbientLightSensor
             return;
 
         int lastApplied;
+        int? lampTarget = null;
         lock (_stateLock)
         {
             lastApplied = _lastAppliedBrightness;
+            if (_settings.RoomLightingEnabled
+                && _settings.RoomLightingFollowAmbient
+                && _onLampBrightnessApplied is not null
+                && _smoothedLuma is { } smoothed)
+            {
+                var roundedSmoothed = (int)Math.Round(smoothed);
+                lampTarget = _lampEvaluator.Evaluate(
+                    roundedSmoothed,
+                    _lastRawLuma ?? roundedSmoothed,
+                    _settings.AmbientLampThresholdPercent,
+                    _settings.AmbientLampBrightBrightness,
+                    _settings.AmbientLampDarkBrightness,
+                    forceReapply: true);
+            }
         }
 
-        if (lastApplied < 0)
-            return;
+        if (lastApplied >= 0)
+            _ = Task.Run(() => ApplyMonitorBrightness(lastApplied));
 
-        _ = Task.Run(() =>
+        if (lampTarget is { } targetLamp)
+            _onLampBrightnessApplied?.Invoke(targetLamp);
+    }
+
+    private void ApplyMonitorBrightness(int brightness)
+    {
+        if (_displayController is not null)
         {
-            if (_displayController is not null)
-            {
-                _displayController.SetAllMonitorsBrightness(_settings, lastApplied);
-                return;
-            }
+            _displayController.SetAllMonitorsBrightness(_settings, brightness);
+            return;
+        }
 
-            foreach (var monitor in MonitorControl.GetMonitors())
-                MonitorControl.SetBrightness(monitor, _settings.GetEffectiveBrightness(monitor.DeviceId, lastApplied));
-        });
+        foreach (var monitor in MonitorControl.GetMonitors())
+            MonitorControl.SetBrightness(monitor, _settings.GetEffectiveBrightness(monitor.DeviceId, brightness));
     }
 
     /// <summary>
@@ -194,10 +318,12 @@ public class AmbientLightSensor
         string? cameraId,
         string context = "test",
         IReadOnlyList<AmbientCalibrationPoint>? calibration = null,
-        Func<CancellationToken, Task<float?>>? externalLuxReader = null)
+        Func<CancellationToken, Task<float?>>? externalLuxReader = null,
+        int maxBrightness = DefaultMaxBrightness,
+        int bias = 0)
     {
         using var timeoutCts = new CancellationTokenSource(CaptureTimeout);
-        var captureTask = CaptureOnceInnerAsync(cameraId, calibration, externalLuxReader, timeoutCts.Token);
+        var captureTask = CaptureOnceInnerAsync(cameraId, calibration, externalLuxReader, maxBrightness, bias, timeoutCts.Token);
         var winner = await Task.WhenAny(captureTask, Task.Delay(CaptureTimeout));
 
         AmbientCaptureResult result;
@@ -223,6 +349,8 @@ public class AmbientLightSensor
         string? cameraId,
         IReadOnlyList<AmbientCalibrationPoint>? calibration,
         Func<CancellationToken, Task<float?>>? externalLuxReader,
+        int maxBrightness,
+        int bias,
         CancellationToken ct)
     {
         if (externalLuxReader is not null)
@@ -231,16 +359,16 @@ public class AmbientLightSensor
             if (externalLux is { } lux && lux >= 0f)
             {
                 var luma = LuxToEquivalentLuma(lux);
-                var brightness = MapLumaToBrightness(luma, calibration);
+                var brightness = MapLumaToBrightness(luma, calibration, maxBrightness, bias);
                 return new AmbientCaptureResult(
                     true,
                     luma,
                     brightness,
-                    $"Home Assistant sensor OK — {lux:F0} lux (~{brightness}%).");
+                    $"Home Assistant sensor OK — {lux:F0} lux (room light {AmbientLampEvaluator.LumaToRoomLightPercent(luma)}% → monitor {brightness}%).");
             }
         }
 
-        if (string.IsNullOrEmpty(cameraId) && TryReadHardwareLightSensor(calibration) is { } sensorResult)
+        if (string.IsNullOrEmpty(cameraId) && TryReadHardwareLightSensor(calibration, maxBrightness, bias) is { } sensorResult)
             return sensorResult;
 
         try
@@ -267,8 +395,12 @@ public class AmbientLightSensor
                 var capturedPhoto = await lowLagCapture.CaptureAsync();
                 using var bitmap = capturedPhoto.Frame.SoftwareBitmap;
                 var luma = ComputeAverageLuma(bitmap);
-                var brightness = MapLumaToBrightness(luma, calibration);
-                return new AmbientCaptureResult(true, luma, brightness, $"Camera OK — measured brightness ~{brightness}%.");
+                var brightness = MapLumaToBrightness(luma, calibration, maxBrightness, bias);
+                return new AmbientCaptureResult(
+                    true,
+                    luma,
+                    brightness,
+                    $"Camera OK — room light {AmbientLampEvaluator.LumaToRoomLightPercent(luma)}% → monitor {brightness}%.");
             }
             finally
             {
@@ -288,7 +420,10 @@ public class AmbientLightSensor
         }
     }
 
-    private static AmbientCaptureResult? TryReadHardwareLightSensor(IReadOnlyList<AmbientCalibrationPoint>? calibration)
+    private static AmbientCaptureResult? TryReadHardwareLightSensor(
+        IReadOnlyList<AmbientCalibrationPoint>? calibration,
+        int maxBrightness,
+        int bias)
     {
         try
         {
@@ -298,12 +433,12 @@ public class AmbientLightSensor
                 return null;
 
             var luma = LuxToEquivalentLuma(reading.IlluminanceInLux);
-            var brightness = MapLumaToBrightness(luma, calibration);
+            var brightness = MapLumaToBrightness(luma, calibration, maxBrightness, bias);
             return new AmbientCaptureResult(
                 true,
                 luma,
                 brightness,
-                $"Light sensor OK — {reading.IlluminanceInLux:F0} lux (~{brightness}%).");
+                $"Light sensor OK — {reading.IlluminanceInLux:F0} lux (room light {AmbientLampEvaluator.LumaToRoomLightPercent(luma)}% → monitor {brightness}%).");
         }
         catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or InvalidOperationException)
         {
@@ -391,8 +526,15 @@ public class AmbientLightSensor
         lock (_stateLock)
         {
             if (_smoothedLuma is not { } luma) return false;
-            _settings.AmbientCalibration = AddCalibrationPoint(_settings.AmbientCalibration, (int)Math.Round(luma), brightness);
-            _lastAppliedBrightness = brightness; // already applied by the caller -- don't re-apply on the next tick
+            var clampedBrightness = Math.Clamp(brightness, 0, 100);
+            if (clampedBrightness > _settings.AmbientMaxBrightness)
+                _settings.AmbientMaxBrightness = Math.Clamp(clampedBrightness, MinMaxBrightness, 100);
+            var clampedBias = Math.Clamp(_settings.AmbientBrightnessBias, MinBias, MaxBias);
+            _settings.AmbientCalibration = AddCalibrationPoint(
+                _settings.AmbientCalibration,
+                (int)Math.Round(luma),
+                clampedBrightness - clampedBias);
+            _lastAppliedBrightness = clampedBrightness; // already applied by the caller -- don't re-apply on the next tick
             return true;
         }
     }
@@ -411,29 +553,58 @@ public class AmbientLightSensor
             .Append(new AmbientCalibrationPoint(luma, brightness))
             .OrderBy(p => p.Luma)];
 
+    internal static int BaseCurveBrightness(int luma, int maxBrightness = DefaultMaxBrightness)
+    {
+        var clampedLuma = Math.Clamp(luma, 0, 255);
+        var clampedMax = Math.Clamp(maxBrightness, MinMaxBrightness, 100);
+        return MinBrightness + (int)Math.Round(clampedLuma / 255.0 * (clampedMax - MinBrightness));
+    }
+
     /// <summary>
     /// With no corrections: a straight line from MinBrightness (dark) to
-    /// 100% (bright). With corrections: straight lines between them, and
-    /// beyond the darkest/brightest one the default line's slope, shifted to
-    /// pass through it. Expects <paramref name="calibration"/> sorted by
-    /// luma, which AddCalibrationPoint guarantees.
+    /// <paramref name="maxBrightness"/> (bright). With corrections: straight
+    /// lines between them, and beyond the darkest/brightest one the default
+    /// line's slope, shifted to pass through it. <paramref name="bias"/>
+    /// shifts the result before clamping to [0..maxBrightness]. Expects
+    /// <paramref name="calibration"/> sorted by luma, which
+    /// AddCalibrationPoint guarantees.
     /// </summary>
-    internal static int MapLumaToBrightness(int luma, IReadOnlyList<AmbientCalibrationPoint>? calibration = null)
+    internal static int MapLumaToBrightness(
+        int luma,
+        IReadOnlyList<AmbientCalibrationPoint>? calibration = null,
+        int maxBrightness = DefaultMaxBrightness,
+        int bias = 0)
     {
-        var percent = MinBrightness + (int)(luma / 255.0 * (100 - MinBrightness));
+        var clampedLuma = Math.Clamp(luma, 0, 255);
+        var clampedMax = Math.Clamp(maxBrightness, MinMaxBrightness, 100);
+        var clampedBias = Math.Clamp(bias, MinBias, MaxBias);
+        var basePercent = BaseCurveBrightness(clampedLuma, clampedMax);
+
         if (calibration is not { Count: > 0 } points)
-            return Math.Clamp(percent, MinBrightness, 100);
+        {
+            var floor = clampedBias < 0 ? 0 : MinBrightness;
+            return Math.Clamp(basePercent + clampedBias, floor, clampedMax);
+        }
 
         var first = points[0];
         var last = points[^1];
-        if (luma <= first.Luma)
-            return Math.Clamp(first.Brightness + percent - MapLumaToBrightness(first.Luma), 0, 100);
-        if (luma >= last.Luma)
-            return Math.Clamp(last.Brightness + percent - MapLumaToBrightness(last.Luma), 0, 100);
+        int calibrated;
+        if (clampedLuma <= first.Luma)
+        {
+            calibrated = first.Brightness + basePercent - BaseCurveBrightness(first.Luma, clampedMax);
+        }
+        else if (clampedLuma >= last.Luma)
+        {
+            calibrated = last.Brightness + basePercent - BaseCurveBrightness(last.Luma, clampedMax);
+        }
+        else
+        {
+            var upper = points.First(p => p.Luma > clampedLuma);
+            var lower = points.Last(p => p.Luma <= clampedLuma);
+            calibrated = (int)Math.Round(lower.Brightness + (upper.Brightness - lower.Brightness) * (clampedLuma - lower.Luma) / (double)(upper.Luma - lower.Luma));
+        }
 
-        var upper = points.First(p => p.Luma > luma);
-        var lower = points.Last(p => p.Luma <= luma);
-        return (int)Math.Round(lower.Brightness + (upper.Brightness - lower.Brightness) * (luma - lower.Luma) / (double)(upper.Luma - lower.Luma));
+        return Math.Clamp(calibrated + clampedBias, 0, clampedMax);
     }
 
     [ComImport]

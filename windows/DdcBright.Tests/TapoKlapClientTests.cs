@@ -109,6 +109,25 @@ public class TapoKlapClientTests
         var result = await client.GetStateAsync();
 
         Assert.False(result.Success);
+        Assert.Contains("handshake1", result.Message);
+        Assert.Contains("Third-Party Compatibility", result.Message);
+    }
+
+    [Fact]
+    public async Task Handshake2Forbidden_IncludesStepNameAndThirdPartyGuidance()
+    {
+        var localSeed = Enumerable.Range(1, 16).Select(i => (byte)i).ToArray();
+        var remoteSeed = Enumerable.Range(101, 16).Select(i => (byte)i).ToArray();
+        var server = new MockTapoServer("user@example.com", "pw123", remoteSeed)
+        {
+            ForceHandshake2Forbidden = true,
+        };
+
+        using var client = new TapoKlapClient("192.168.1.50", "user@example.com", "pw123", server, () => localSeed);
+        var result = await client.GetStateAsync();
+
+        Assert.False(result.Success);
+        Assert.Contains("handshake2", result.Message);
         Assert.Contains("Third-Party Compatibility", result.Message);
     }
 
@@ -135,6 +154,7 @@ public class TapoKlapClientTests
         private string? _sessionId;
 
         public int Handshake1Count { get; private set; }
+        public bool ForceHandshake2Forbidden { get; set; }
         public bool ForceNextRequestForbidden { get; set; }
         public string? LastDecryptedRequestJson { get; private set; }
 
@@ -159,6 +179,9 @@ public class TapoKlapClientTests
 
             if (path == "/app/handshake2")
             {
+                if (ForceHandshake2Forbidden)
+                    return new HttpResponseMessage(HttpStatusCode.Forbidden);
+
                 var cookie = request.Headers.GetValues("Cookie").Single();
                 Assert.Equal($"TP_SESSIONID={_sessionId}", cookie);
                 var expectedClientHash = TapoKlapClient.ComputeHandshakeClientHash(remoteSeed, _localSeed!, _authHash);

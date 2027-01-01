@@ -38,8 +38,11 @@ internal static class AutoModeStatus
                       $"and to {settings.DayBrightness}% over {settings.TransitionMinutes} min starting at {Format(day)}."
                     : $"Dims to {settings.NightBrightness}% at {Format(night)}, brightens to {settings.DayBrightness}% at {Format(day)}.";
             case AutoBrightnessMode.Ambient:
+                var lampNote = settings.RoomLightingEnabled && settings.RoomLightingFollowAmbient
+                    ? " Room lamp follows ambient light."
+                    : string.Empty;
                 return $"Uses your light sensor or webcam every {AmbientLightSensor.SampleIntervalSeconds} seconds to match the room's light. " +
-                       "Adjust brightness to teach it what you prefer.";
+                       "Drag a brightness slider to teach it what you prefer." + lampNote;
             default:
                 return string.Empty;
         }

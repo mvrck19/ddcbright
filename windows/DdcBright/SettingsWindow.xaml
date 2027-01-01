@@ -106,6 +106,30 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Max brightness" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <Button x:Name="AmbientMaxBrightnessDown" Content="&#8722;" Style="{StaticResource StepperButtonStyle}" Click="AmbientMaxBrightnessDown_Click" />
+                                    <TextBlock x:Name="AmbientMaxBrightnessLabel" FontSize="13" Width="56" TextAlignment="Center" VerticalAlignment="Center" Margin="10,0" />
+                                    <Button x:Name="AmbientMaxBrightnessUp" Content="+" Style="{StaticResource StepperButtonStyle}" Click="AmbientMaxBrightnessUp_Click" />
+                                </StackPanel>
+                            </Grid>
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Brightness bias" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <Button x:Name="AmbientBiasDown" Content="&#8722;" Style="{StaticResource StepperButtonStyle}" Click="AmbientBiasDown_Click" />
+                                    <TextBlock x:Name="AmbientBiasLabel" FontSize="13" Width="56" TextAlignment="Center" VerticalAlignment="Center" Margin="10,0" />
+                                    <Button x:Name="AmbientBiasUp" Content="+" Style="{StaticResource StepperButtonStyle}" Click="AmbientBiasUp_Click" />
+                                </StackPanel>
+                            </Grid>
+                            <Grid Margin="0,10,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
                                 <TextBlock x:Name="AmbientTestResultText" Grid.Column="0" FontSize="12"
                                            Foreground="{DynamicResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"
                                            VerticalAlignment="Center" Margin="0,0,12,0" />
@@ -428,7 +452,7 @@
                                     <TextBlock Text="TP-Link account password (encrypted with DPAPI)" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,2" />
                                     <PasswordBox x:Name="TapoPasswordBox" Margin="0,0,0,6"
                                                  LostFocus="RoomLightingField_LostFocus" KeyDown="RoomLightingField_KeyDown" />
-                                    <TextBlock Text="Enable Me &#8594; Third-Party Services &#8594; Third-Party Compatibility in the Tapo app."
+                                    <TextBlock Text="Enable Me &#8594; Third-Party Services &#8594; Third-Party Compatibility in the Tapo app. Signed up with Google/Apple? Use Forgot Password in the Tapo app to set a password."
                                                FontSize="11" Foreground="{DynamicResource TextFillColorTertiaryBrush}" TextWrapping="Wrap" />
                                 </StackPanel>
 
@@ -520,6 +544,66 @@
                                         </Grid>
                                     </StackPanel>
                                 </Grid>
+
+                                <Grid Margin="0,8,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Follow ambient light" FontSize="12.5" VerticalAlignment="Center" />
+                                    <ToggleButton x:Name="RoomLightingAmbientToggle" Grid.Column="1" Style="{StaticResource PillToggleStyle}"
+                                                  VerticalAlignment="Center" Click="RoomLightingAmbientToggle_Click" />
+                                </Grid>
+
+                                <StackPanel x:Name="RoomLightingAmbientRow" Margin="0,8,0,0" Visibility="Collapsed">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="12" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="Bright room" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,4" />
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Button Grid.Column="0" x:Name="AmbientBrightLampDown" Content="&#8722;" Style="{StaticResource StepperButtonStyle}" Click="AmbientBrightLampDown_Click" />
+                                                <TextBlock Grid.Column="1" x:Name="AmbientBrightLampLabel" FontSize="12.5" TextAlignment="Center" VerticalAlignment="Center" />
+                                                <Button Grid.Column="2" x:Name="AmbientBrightLampUp" Content="+" Style="{StaticResource StepperButtonStyle}" Click="AmbientBrightLampUp_Click" />
+                                            </Grid>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="Dark room" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,4" />
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Button Grid.Column="0" x:Name="AmbientDarkLampDown" Content="&#8722;" Style="{StaticResource StepperButtonStyle}" Click="AmbientDarkLampDown_Click" />
+                                                <TextBlock Grid.Column="1" x:Name="AmbientDarkLampLabel" FontSize="12.5" TextAlignment="Center" VerticalAlignment="Center" />
+                                                <Button Grid.Column="2" x:Name="AmbientDarkLampUp" Content="+" Style="{StaticResource StepperButtonStyle}" Click="AmbientDarkLampUp_Click" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </Grid>
+                                    <Grid Margin="0,8,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="Turn on below" FontSize="12" Foreground="{DynamicResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                            <Button x:Name="AmbientLampThresholdDown" Content="&#8722;" Style="{StaticResource StepperButtonStyle}" Click="AmbientLampThresholdDown_Click" />
+                                            <TextBlock x:Name="AmbientLampThresholdLabel" FontSize="12.5" Width="46" TextAlignment="Center" VerticalAlignment="Center" Margin="8,0" />
+                                            <Button x:Name="AmbientLampThresholdUp" Content="+" Style="{StaticResource StepperButtonStyle}" Click="AmbientLampThresholdUp_Click" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBlock Text="Active when Auto-brightness is set to Ambient. Click Test now in Ambient settings to see your current room light %."
+                                               FontSize="11" Foreground="{DynamicResource TextFillColorTertiaryBrush}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                                </StackPanel>
 
                                 <Border Height="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="0,12,0,10" />
 

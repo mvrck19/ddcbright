@@ -29,6 +29,8 @@ public class Settings
 
     public string? AmbientCameraId { get; set; } // null = system default camera
     public List<AmbientCalibrationPoint> AmbientCalibration { get; set; } = [];
+    public int AmbientMaxBrightness { get; set; } = AmbientLightSensor.DefaultMaxBrightness;
+    public int AmbientBrightnessBias { get; set; } = 0;
 
     public Dictionary<string, int> MonitorBrightnessOffsets { get; set; } = [];
 
@@ -66,6 +68,10 @@ public class Settings
     public bool RoomLightingFollowSchedule { get; set; } = false;
     public int DayLampBrightness { get; set; } = 0;
     public int NightLampBrightness { get; set; } = 30;
+    public bool RoomLightingFollowAmbient { get; set; } = false;
+    public int AmbientLampThresholdPercent { get; set; } = AmbientLampEvaluator.DefaultDarkThresholdPercent;
+    public int AmbientLampBrightBrightness { get; set; } = AmbientLampEvaluator.DefaultBrightLampBrightness;
+    public int AmbientLampDarkBrightness { get; set; } = AmbientLampEvaluator.DefaultDarkLampBrightness;
     public bool LocalApiEnabled { get; set; } = false;
     public int LocalApiPort { get; set; } = LocalApiServer.DefaultPort;
 

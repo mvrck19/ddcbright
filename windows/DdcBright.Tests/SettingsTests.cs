@@ -24,6 +24,8 @@ public class SettingsTests
                 NightBrightness = 15,
                 AmbientCameraId = "cam-123",
                 AmbientCalibration = [new(12, 0), new(60, 50)],
+                AmbientMaxBrightness = 65,
+                AmbientBrightnessBias = -10,
                 MonitorBrightnessOffsets = new Dictionary<string, int>
                 {
                     ["mon-a"] = 10,
@@ -64,6 +66,10 @@ public class SettingsTests
                 RoomLightingFollowSchedule = true,
                 DayLampBrightness = 15,
                 NightLampBrightness = 40,
+                RoomLightingFollowAmbient = true,
+                AmbientLampThresholdPercent = 45,
+                AmbientLampBrightBrightness = 10,
+                AmbientLampDarkBrightness = 55,
                 LocalApiEnabled = true,
                 LocalApiPort = 18500,
             };
@@ -82,6 +88,8 @@ public class SettingsTests
             Assert.Equal(original.NightBrightness, loaded.NightBrightness);
             Assert.Equal(original.AmbientCameraId, loaded.AmbientCameraId);
             Assert.Equal(original.AmbientCalibration, loaded.AmbientCalibration);
+            Assert.Equal(original.AmbientMaxBrightness, loaded.AmbientMaxBrightness);
+            Assert.Equal(original.AmbientBrightnessBias, loaded.AmbientBrightnessBias);
             Assert.Equal(original.MonitorBrightnessOffsets, loaded.MonitorBrightnessOffsets);
             Assert.Equal(original.HotkeysEnabled, loaded.HotkeysEnabled);
             Assert.Equal(original.BrightnessUpHotkey, loaded.BrightnessUpHotkey);
@@ -114,6 +122,10 @@ public class SettingsTests
             Assert.Equal(original.RoomLightingFollowSchedule, loaded.RoomLightingFollowSchedule);
             Assert.Equal(original.DayLampBrightness, loaded.DayLampBrightness);
             Assert.Equal(original.NightLampBrightness, loaded.NightLampBrightness);
+            Assert.Equal(original.RoomLightingFollowAmbient, loaded.RoomLightingFollowAmbient);
+            Assert.Equal(original.AmbientLampThresholdPercent, loaded.AmbientLampThresholdPercent);
+            Assert.Equal(original.AmbientLampBrightBrightness, loaded.AmbientLampBrightBrightness);
+            Assert.Equal(original.AmbientLampDarkBrightness, loaded.AmbientLampDarkBrightness);
             Assert.Equal(original.LocalApiEnabled, loaded.LocalApiEnabled);
             Assert.Equal(original.LocalApiPort, loaded.LocalApiPort);
         }

@@ -29,6 +29,8 @@ public class SettingsWindowTests
             () => window.FindFirstDescendant(cf => cf.ByAutomationId("AmbientCameraSelector")) is not null);
 
         Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("AmbientTestButton")));
+        Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("AmbientMaxBrightnessUp")));
+        Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("AmbientBiasDown")));
     }
 
     [Fact]
@@ -176,6 +178,25 @@ public class SettingsWindowTests
             () => window.FindFirstDescendant(cf => cf.ByAutomationId("HaEntityBox")) is not null);
 
         Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("HaEntityBox")));
+    }
+
+    [Fact]
+    public void EnablingRoomLightingFollowAmbient_ShowsAmbientLampControls()
+    {
+        using var app = DdcBrightApp.Launch("--ui-test-settings");
+        var window = app.MainWindow;
+
+        var toggle = window.FindFirstDescendant(cf => cf.ByAutomationId("RoomLightingEnabledToggle"))!;
+        ScrollIntoViewport(window, toggle);
+        app.ClickUntil(toggle,
+            () => window.FindFirstDescendant(cf => cf.ByAutomationId("RoomLightingAmbientToggle")) is not null);
+
+        var ambientToggle = window.FindFirstDescendant(cf => cf.ByAutomationId("RoomLightingAmbientToggle"))!;
+        ScrollIntoViewport(window, ambientToggle);
+        app.ClickUntil(ambientToggle,
+            () => window.FindFirstDescendant(cf => cf.ByAutomationId("AmbientDarkLampUp")) is not null);
+
+        Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("AmbientLampThresholdUp")));
     }
 
     [Fact]

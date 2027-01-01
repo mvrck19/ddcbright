@@ -159,7 +159,8 @@ public partial class App : System.Windows.Application
             percent => NotifyBrightnessUpdated(percent),
             _displayController,
             externalLuxReader: ct => _roomLighting.ReadExternalLuxAsync(ct),
-            isInLampCooldown: () => _roomLighting.IsWithinAmbientCooldown());
+            isInLampCooldown: () => _roomLighting.IsWithinAmbientCooldown(),
+            onLampBrightnessApplied: lampPct => _ = _roomLighting.SetBrightnessPercentAsync(lampPct));
         if (_settings.AutoBrightnessMode != AutoBrightnessMode.Off)
             _lastActiveAutoMode = _settings.AutoBrightnessMode;
         ApplyAutoBrightnessMode();
@@ -365,6 +366,9 @@ public partial class App : System.Windows.Application
     internal void NotifyScheduleSettingsChanged(bool forceReapply = false) =>
         _scheduler?.NotifySettingsChanged(forceReapply);
 
+    internal void NotifyAmbientSettingsChanged(bool reapplyLamp = false) =>
+        _ambientSensor?.NotifySettingsChanged(reapplyLamp);
+
     internal void RefreshAppRulesWatcher() => _appRulesWatcher?.RefreshSubscription();
 
     internal void OnRoomLightingSettingsChanged()
@@ -372,6 +376,8 @@ public partial class App : System.Windows.Application
         _roomLighting?.InvalidateClient();
         if (_settings?.AutoBrightnessMode == AutoBrightnessMode.Schedule)
             _scheduler?.NotifySettingsChanged(forceReapply: true);
+        else if (_settings?.AutoBrightnessMode == AutoBrightnessMode.Ambient)
+            _ambientSensor?.NotifySettingsChanged(reapplyLamp: true);
     }
 
     internal void ApplyLocalApiSettings()
@@ -389,6 +395,8 @@ public partial class App : System.Windows.Application
     {
         if (_roomLighting is null || _settings is null)
             return Task.FromResult(new LampStatusResult(false, null, "Room lighting is unavailable."));
+
+        _ambientSensor?.NotifyManualLampOverride();
 
         if (_settings.ActiveSceneId is not null)
         {
@@ -525,7 +533,8 @@ public partial class App : System.Windows.Application
             if (restoreLamp is not null
                 && _roomLighting is not null
                 && _settings.RoomLightingEnabled
-                && !(_settings.AutoBrightnessMode == AutoBrightnessMode.Schedule && _settings.RoomLightingFollowSchedule))
+                && !(_settings.AutoBrightnessMode == AutoBrightnessMode.Schedule && _settings.RoomLightingFollowSchedule)
+                && !(_settings.AutoBrightnessMode == AutoBrightnessMode.Ambient && _settings.RoomLightingFollowAmbient))
             {
                 _ = _roomLighting.SetStateAsync(restoreLamp.On, restoreLamp.BrightnessPercent);
             }
@@ -815,7 +824,11 @@ public partial class App : System.Windows.Application
                 ? "Cameras detected by Windows: none"
                 : $"Cameras detected by Windows: {string.Join(", ", cameras.Select(c => c.Name))}");
 
-            var result = Task.Run(() => AmbientLightSensor.CaptureOnceAsync(settings.AmbientCameraId, calibration: settings.AmbientCalibration)).GetAwaiter().GetResult();
+            var result = Task.Run(() => AmbientLightSensor.CaptureOnceAsync(
+                settings.AmbientCameraId,
+                calibration: settings.AmbientCalibration,
+                maxBrightness: settings.AmbientMaxBrightness,
+                bias: settings.AmbientBrightnessBias)).GetAwaiter().GetResult();
             log.Add(result.Success
                 ? $"RESULT: PASS - {result.Message} (luma={result.Luma})"
                 : $"RESULT: FAIL - {result.Message}");
