@@ -26,6 +26,7 @@ public class SettingsTests
                 AmbientCalibration = [new(12, 0), new(60, 50)],
                 AmbientMaxBrightness = 65,
                 AmbientBrightnessBias = -10,
+                AmbientAdjustColorTemp = false,
                 MonitorBrightnessOffsets = new Dictionary<string, int>
                 {
                     ["mon-a"] = 10,
@@ -36,8 +37,9 @@ public class SettingsTests
                 BrightnessDownHotkey = "Ctrl+Shift+Down",
                 ToggleAutoModeHotkey = "Ctrl+Shift+A",
                 AllowSubZeroDimming = true,
-                PreferHardwareColorTemp = true,
-                ScheduleAdjustColorTemp = true,
+                PreferHardwareColorTemp = false,
+                AutoAdjustContrast = false,
+                ScheduleAdjustColorTemp = false,
                 DayColorTempKelvin = 6200,
                 NightColorTempKelvin = 3400,
                 ManualColorTempKelvin = 4200,
@@ -63,15 +65,16 @@ public class SettingsTests
                 HomeAssistantLuxEntityId = "sensor.desk_lux",
                 WledHost = "192.168.1.60",
                 RoomLightingApplyWithScenes = false,
-                RoomLightingFollowSchedule = true,
+                RoomLightingFollowSchedule = false,
                 DayLampBrightness = 15,
                 NightLampBrightness = 40,
-                RoomLightingFollowAmbient = true,
+                RoomLightingFollowAmbient = false,
                 AmbientLampThresholdPercent = 45,
                 AmbientLampBrightBrightness = 10,
                 AmbientLampDarkBrightness = 55,
                 LocalApiEnabled = true,
                 LocalApiPort = 18500,
+                AutomationDefaultsVersion = Settings.CurrentAutomationDefaultsVersion,
             };
 
             original.Save(path);
@@ -90,6 +93,7 @@ public class SettingsTests
             Assert.Equal(original.AmbientCalibration, loaded.AmbientCalibration);
             Assert.Equal(original.AmbientMaxBrightness, loaded.AmbientMaxBrightness);
             Assert.Equal(original.AmbientBrightnessBias, loaded.AmbientBrightnessBias);
+            Assert.Equal(original.AmbientAdjustColorTemp, loaded.AmbientAdjustColorTemp);
             Assert.Equal(original.MonitorBrightnessOffsets, loaded.MonitorBrightnessOffsets);
             Assert.Equal(original.HotkeysEnabled, loaded.HotkeysEnabled);
             Assert.Equal(original.BrightnessUpHotkey, loaded.BrightnessUpHotkey);
@@ -97,6 +101,7 @@ public class SettingsTests
             Assert.Equal(original.ToggleAutoModeHotkey, loaded.ToggleAutoModeHotkey);
             Assert.Equal(original.AllowSubZeroDimming, loaded.AllowSubZeroDimming);
             Assert.Equal(original.PreferHardwareColorTemp, loaded.PreferHardwareColorTemp);
+            Assert.Equal(original.AutoAdjustContrast, loaded.AutoAdjustContrast);
             Assert.Equal(original.ScheduleAdjustColorTemp, loaded.ScheduleAdjustColorTemp);
             Assert.Equal(original.DayColorTempKelvin, loaded.DayColorTempKelvin);
             Assert.Equal(original.NightColorTempKelvin, loaded.NightColorTempKelvin);
@@ -128,6 +133,7 @@ public class SettingsTests
             Assert.Equal(original.AmbientLampDarkBrightness, loaded.AmbientLampDarkBrightness);
             Assert.Equal(original.LocalApiEnabled, loaded.LocalApiEnabled);
             Assert.Equal(original.LocalApiPort, loaded.LocalApiPort);
+            Assert.Equal(original.AutomationDefaultsVersion, loaded.AutomationDefaultsVersion);
         }
         finally
         {
@@ -219,6 +225,44 @@ public class SettingsTests
         {
             if (Directory.Exists(dir))
                 Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Load_UpgradesLegacySettingsWithoutAutomationDefaultsVersion()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, """
+                {
+                  "PreferHardwareColorTemp": false,
+                  "ScheduleAdjustColorTemp": false,
+                  "RoomLightingFollowSchedule": false,
+                  "RoomLightingFollowAmbient": false
+                }
+                """);
+
+            var upgraded = Settings.Load(path);
+            Assert.Equal(Settings.CurrentAutomationDefaultsVersion, upgraded.AutomationDefaultsVersion);
+            Assert.True(upgraded.PreferHardwareColorTemp);
+            Assert.True(upgraded.ScheduleAdjustColorTemp);
+            Assert.True(upgraded.AmbientAdjustColorTemp);
+            Assert.True(upgraded.AutoAdjustContrast);
+            Assert.True(upgraded.RoomLightingFollowSchedule);
+            Assert.True(upgraded.RoomLightingFollowAmbient);
+
+            upgraded.PreferHardwareColorTemp = false;
+            upgraded.AmbientAdjustColorTemp = false;
+            upgraded.Save(path);
+
+            var reloaded = Settings.Load(path);
+            Assert.False(reloaded.PreferHardwareColorTemp);
+            Assert.False(reloaded.AmbientAdjustColorTemp);
+        }
+        finally
+        {
+            File.Delete(path);
         }
     }
 }

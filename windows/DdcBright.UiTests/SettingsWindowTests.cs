@@ -31,6 +31,10 @@ public class SettingsWindowTests
         Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("AmbientTestButton")));
         Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("AmbientMaxBrightnessUp")));
         Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("AmbientBiasDown")));
+
+        var ambientWarmthToggle = window.FindFirstDescendant(cf => cf.ByAutomationId("AmbientColorTempToggle"));
+        Assert.NotNull(ambientWarmthToggle);
+        Assert.Equal(ToggleState.On, ambientWarmthToggle!.Patterns.Toggle.Pattern.ToggleState.Value);
     }
 
     [Fact]
@@ -130,10 +134,12 @@ public class SettingsWindowTests
         var window = app.MainWindow;
 
         var processBox = window.FindFirstDescendant(cf => cf.ByAutomationId("AppRuleProcessBox"))!;
+        ScrollIntoViewport(window, processBox);
         processBox.Focus();
         processBox.AsTextBox().Text = "photoshop";
 
         var addBtn = window.FindFirstDescendant(cf => cf.ByAutomationId("AppRuleAddButton"))!;
+        ScrollIntoViewport(window, addBtn);
         app.ClickUntil(addBtn,
             () => window.FindFirstDescendant(cf => cf.ByAutomationId("RemoveAppRule_photoshop")) is not null);
 
@@ -193,10 +199,13 @@ public class SettingsWindowTests
 
         var ambientToggle = window.FindFirstDescendant(cf => cf.ByAutomationId("RoomLightingAmbientToggle"))!;
         ScrollIntoViewport(window, ambientToggle);
-        app.ClickUntil(ambientToggle,
-            () => window.FindFirstDescendant(cf => cf.ByAutomationId("AmbientDarkLampUp")) is not null);
-
+        Assert.Equal(ToggleState.On, ambientToggle.Patterns.Toggle.Pattern.ToggleState.Value);
+        Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("AmbientDarkLampUp")));
         Assert.NotNull(window.FindFirstDescendant(cf => cf.ByAutomationId("AmbientLampThresholdUp")));
+
+        app.ClickUntil(ambientToggle,
+            () => window.FindFirstDescendant(cf => cf.ByAutomationId("AmbientDarkLampUp")) is null);
+        Assert.Equal(ToggleState.Off, ambientToggle.Patterns.Toggle.Pattern.ToggleState.Value);
     }
 
     [Fact]
@@ -219,10 +228,12 @@ public class SettingsWindowTests
         if (!scroll.VerticallyScrollable.Value)
             return;
 
-        scroll.SetScrollPercent(-1, 100);
-        Thread.Sleep(150);
+        var initialElemRect = element.BoundingRectangle;
+        var initialViewRect = scrollViewer.BoundingRectangle;
+        if (initialElemRect.Top >= initialViewRect.Top && initialElemRect.Bottom <= initialViewRect.Bottom)
+            return;
 
-        for (var i = 0; i < 10; i++)
+        for (var i = 0; i < 30; i++)
         {
             var elemRect = element.BoundingRectangle;
             var viewRect = scrollViewer.BoundingRectangle;

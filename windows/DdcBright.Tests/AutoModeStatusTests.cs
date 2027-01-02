@@ -83,6 +83,8 @@ public class AutoModeStatusTests
         var text = AutoModeStatus.GetText(settings, TestDate, AthensOffset);
         Assert.Contains("light sensor or webcam", text);
         Assert.Contains("30 seconds", text);
+        Assert.Contains("warmth", text);
+        Assert.Contains("contrast", text);
         Assert.DoesNotContain("Room lamp follows ambient light", text);
 
         settings.RoomLightingEnabled = true;

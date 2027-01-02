@@ -54,16 +54,24 @@ public class AmbientLightSensor
         "ddcbright",
         "ambient.log");
 
+    internal const int DarkRoomLumaCeiling = 35;
+    internal const int DaylightLumaFloor = 145;
+    private const int ColorTempChangeThresholdKelvin = 150;
+    private const int ManualWarmthResumeLumaDelta = 38;
+
     private readonly Settings _settings;
     private readonly Action<int>? _onBrightnessApplied;
     private readonly DisplayController? _displayController;
     private readonly Func<CancellationToken, Task<float?>>? _externalLuxReader;
     private readonly Func<bool>? _isInLampCooldown;
     private readonly Action<int>? _onLampBrightnessApplied;
+    private readonly Action<int>? _onColorTempApplied;
     private readonly AmbientLampEvaluator _lampEvaluator = new();
     private readonly object _stateLock = new();
     private System.Threading.Timer? _timer;
     private int _lastAppliedBrightness = -1;
+    private int? _lastAppliedColorTemp;
+    private double? _manualWarmthOverrideAtLuma;
     private double? _smoothedLuma;
     private int? _lastRawLuma;
     private bool _running;
@@ -74,7 +82,8 @@ public class AmbientLightSensor
         DisplayController? displayController = null,
         Func<CancellationToken, Task<float?>>? externalLuxReader = null,
         Func<bool>? isInLampCooldown = null,
-        Action<int>? onLampBrightnessApplied = null)
+        Action<int>? onLampBrightnessApplied = null,
+        Action<int>? onColorTempApplied = null)
     {
         _settings = settings;
         _onBrightnessApplied = onBrightnessApplied;
@@ -82,6 +91,26 @@ public class AmbientLightSensor
         _externalLuxReader = externalLuxReader;
         _isInLampCooldown = isInLampCooldown;
         _onLampBrightnessApplied = onLampBrightnessApplied;
+        _onColorTempApplied = onColorTempApplied;
+    }
+
+    internal static int MapLumaToColorTemp(int luma, int nightColorTempKelvin = 3800)
+    {
+        var clampedLuma = Math.Clamp(luma, 0, 255);
+        var darkKelvin = Math.Clamp(
+            nightColorTempKelvin,
+            DisplayGamma.MinColorTempKelvin,
+            DisplayGamma.NeutralColorTempKelvin);
+
+        if (clampedLuma <= DarkRoomLumaCeiling)
+            return darkKelvin;
+        if (clampedLuma >= DaylightLumaFloor)
+            return DisplayGamma.NeutralColorTempKelvin;
+
+        var t = (clampedLuma - DarkRoomLumaCeiling) / (double)(DaylightLumaFloor - DarkRoomLumaCeiling);
+        var interpolated = darkKelvin + t * (DisplayGamma.NeutralColorTempKelvin - darkKelvin);
+        var rounded = (int)Math.Round(interpolated / 50.0) * 50;
+        return Math.Clamp(rounded, darkKelvin, DisplayGamma.NeutralColorTempKelvin);
     }
 
     public void Start()
@@ -90,6 +119,8 @@ public class AmbientLightSensor
         lock (_stateLock)
         {
             _lastAppliedBrightness = -1;
+            _lastAppliedColorTemp = null;
+            _manualWarmthOverrideAtLuma = null;
             _smoothedLuma = null;
             _lastRawLuma = null;
             _lampEvaluator.Reset();
@@ -121,11 +152,15 @@ public class AmbientLightSensor
             List<AmbientCalibrationPoint> calibrationSnapshot;
             int maxBrightness;
             int bias;
+            bool adjustColorTemp;
+            int nightColorTempKelvin;
             lock (_stateLock)
             {
                 calibrationSnapshot = [.. _settings.AmbientCalibration];
                 maxBrightness = _settings.AmbientMaxBrightness;
                 bias = _settings.AmbientBrightnessBias;
+                adjustColorTemp = _settings.AmbientAdjustColorTemp;
+                nightColorTempKelvin = _settings.NightColorTempKelvin;
             }
 
             var result = await CaptureOnceAsync(
@@ -134,7 +169,9 @@ public class AmbientLightSensor
                 calibrationSnapshot,
                 _externalLuxReader,
                 maxBrightness,
-                bias);
+                bias,
+                adjustColorTemp,
+                nightColorTempKelvin);
             if (!result.Success || result.Luma is not { } luma)
                 return;
 
@@ -142,6 +179,7 @@ public class AmbientLightSensor
             int brightness;
             int lastApplied;
             bool applyMonitor;
+            int? colorTempTarget = null;
             int? lampTarget = null;
             bool? lampIsDark = null;
             int lampBoost = 0;
@@ -164,6 +202,24 @@ public class AmbientLightSensor
                 applyMonitor = lastApplied < 0 || Math.Abs(brightness - lastApplied) >= ChangeThreshold;
                 if (applyMonitor)
                     _lastAppliedBrightness = brightness;
+
+                if (_manualWarmthOverrideAtLuma is { } overrideLuma
+                    && Math.Abs(smoothed - overrideLuma) >= ManualWarmthResumeLumaDelta)
+                {
+                    _manualWarmthOverrideAtLuma = null;
+                }
+
+                if (_settings.AmbientAdjustColorTemp && _manualWarmthOverrideAtLuma is null)
+                {
+                    var candidateKelvin = MapLumaToColorTemp(roundedSmoothed, _settings.NightColorTempKelvin);
+                    if (_lastAppliedColorTemp is null
+                        || (candidateKelvin == DisplayGamma.NeutralColorTempKelvin && _lastAppliedColorTemp != DisplayGamma.NeutralColorTempKelvin)
+                        || Math.Abs(candidateKelvin - _lastAppliedColorTemp.Value) >= ColorTempChangeThresholdKelvin)
+                    {
+                        _lastAppliedColorTemp = candidateKelvin;
+                        colorTempTarget = candidateKelvin;
+                    }
+                }
 
                 if (_settings.RoomLightingEnabled && _settings.RoomLightingFollowAmbient && _onLampBrightnessApplied is not null)
                 {
@@ -189,6 +245,13 @@ public class AmbientLightSensor
                 Log($"tick  smoothed={smoothed:F0} brightness={brightness}% SKIPPED (within {ChangeThreshold}% of last applied {lastApplied}%)");
             }
 
+            if (colorTempTarget is { } targetKelvin)
+            {
+                _displayController?.SetAllMonitorsColorTemp(_settings, targetKelvin);
+                _onColorTempApplied?.Invoke(targetKelvin);
+                Log($"tick  warmth={DisplayGamma.KelvinToWarmthPercent(targetKelvin)}% ({targetKelvin}K) APPLIED");
+            }
+
             if (lampTarget is { } targetLamp)
             {
                 _onLampBrightnessApplied?.Invoke(targetLamp);
@@ -208,36 +271,65 @@ public class AmbientLightSensor
 
         var applyMonitor = false;
         var brightness = 0;
+        var reapplyContrast = false;
+        var contrastBrightness = 0;
+        int? colorTempTarget = null;
         int? lampTarget = null;
         lock (_stateLock)
         {
             if (reapplyLamp && !(_settings.RoomLightingEnabled && _settings.RoomLightingFollowAmbient))
                 _lampEvaluator.Reset();
 
-            if (_smoothedLuma is not { } smoothed)
-                return;
-
-            var roundedSmoothed = (int)Math.Round(smoothed);
-            brightness = MapLumaToBrightness(
-                roundedSmoothed,
-                _settings.AmbientCalibration,
-                _settings.AmbientMaxBrightness,
-                _settings.AmbientBrightnessBias);
-            if (brightness != _lastAppliedBrightness)
+            if (!_settings.AmbientAdjustColorTemp && _lastAppliedColorTemp is not null)
             {
-                _lastAppliedBrightness = brightness;
-                applyMonitor = true;
+                _lastAppliedColorTemp = null;
+                _manualWarmthOverrideAtLuma = null;
+                colorTempTarget = _settings.ManualColorTempKelvin;
             }
 
-            if (reapplyLamp && _settings.RoomLightingEnabled && _settings.RoomLightingFollowAmbient && _onLampBrightnessApplied is not null)
+            if (_smoothedLuma is not { } smoothed)
             {
-                lampTarget = _lampEvaluator.Evaluate(
+                if (colorTempTarget is null)
+                    return;
+            }
+            else
+            {
+                var roundedSmoothed = (int)Math.Round(smoothed);
+                brightness = MapLumaToBrightness(
                     roundedSmoothed,
-                    _lastRawLuma ?? roundedSmoothed,
-                    _settings.AmbientLampThresholdPercent,
-                    _settings.AmbientLampBrightBrightness,
-                    _settings.AmbientLampDarkBrightness,
-                    forceReapply: true);
+                    _settings.AmbientCalibration,
+                    _settings.AmbientMaxBrightness,
+                    _settings.AmbientBrightnessBias);
+                if (brightness != _lastAppliedBrightness)
+                {
+                    _lastAppliedBrightness = brightness;
+                    applyMonitor = true;
+                }
+
+                reapplyContrast = true;
+                contrastBrightness = _lastAppliedBrightness >= 0 ? _lastAppliedBrightness : brightness;
+
+                if (_settings.AmbientAdjustColorTemp)
+                {
+                    _manualWarmthOverrideAtLuma = null;
+                    var candidateKelvin = MapLumaToColorTemp(roundedSmoothed, _settings.NightColorTempKelvin);
+                    if (candidateKelvin != _lastAppliedColorTemp)
+                    {
+                        _lastAppliedColorTemp = candidateKelvin;
+                        colorTempTarget = candidateKelvin;
+                    }
+                }
+
+                if (reapplyLamp && _settings.RoomLightingEnabled && _settings.RoomLightingFollowAmbient && _onLampBrightnessApplied is not null)
+                {
+                    lampTarget = _lampEvaluator.Evaluate(
+                        roundedSmoothed,
+                        _lastRawLuma ?? roundedSmoothed,
+                        _settings.AmbientLampThresholdPercent,
+                        _settings.AmbientLampBrightBrightness,
+                        _settings.AmbientLampDarkBrightness,
+                        forceReapply: true);
+                }
             }
         }
 
@@ -250,9 +342,35 @@ public class AmbientLightSensor
                 _onBrightnessApplied?.Invoke(applied);
             });
         }
+        else if (reapplyContrast && _displayController is not null)
+        {
+            var appliedContrastBrightness = contrastBrightness;
+            _ = Task.Run(() => _displayController.SetAllMonitorsAutoContrast(_settings, appliedContrastBrightness));
+        }
+
+        if (colorTempTarget is { } targetKelvin)
+        {
+            _ = Task.Run(() =>
+            {
+                _displayController?.SetAllMonitorsColorTemp(_settings, targetKelvin);
+                _onColorTempApplied?.Invoke(targetKelvin);
+            });
+        }
 
         if (lampTarget is { } targetLamp)
             _onLampBrightnessApplied?.Invoke(targetLamp);
+    }
+
+    public void NotifyManualColorTempOverride(int kelvin)
+    {
+        lock (_stateLock)
+        {
+            var clamped = Math.Clamp(kelvin, DisplayGamma.MinColorTempKelvin, DisplayGamma.NeutralColorTempKelvin);
+            _lastAppliedColorTemp = clamped;
+            _manualWarmthOverrideAtLuma = _smoothedLuma;
+            if (_smoothedLuma is { } smoothed && smoothed <= 100 && _settings.AmbientAdjustColorTemp)
+                _settings.NightColorTempKelvin = clamped;
+        }
     }
 
     public void NotifyManualLampOverride()
@@ -267,10 +385,13 @@ public class AmbientLightSensor
             return;
 
         int lastApplied;
+        int? lastColorTemp = null;
         int? lampTarget = null;
         lock (_stateLock)
         {
             lastApplied = _lastAppliedBrightness;
+            if (_settings.AmbientAdjustColorTemp)
+                lastColorTemp = _lastAppliedColorTemp;
             if (_settings.RoomLightingEnabled
                 && _settings.RoomLightingFollowAmbient
                 && _onLampBrightnessApplied is not null
@@ -290,6 +411,9 @@ public class AmbientLightSensor
         if (lastApplied >= 0)
             _ = Task.Run(() => ApplyMonitorBrightness(lastApplied));
 
+        if (lastColorTemp is { } targetKelvin)
+            _ = Task.Run(() => _displayController?.SetAllMonitorsColorTemp(_settings, targetKelvin));
+
         if (lampTarget is { } targetLamp)
             _onLampBrightnessApplied?.Invoke(targetLamp);
     }
@@ -299,6 +423,7 @@ public class AmbientLightSensor
         if (_displayController is not null)
         {
             _displayController.SetAllMonitorsBrightness(_settings, brightness);
+            _displayController.SetAllMonitorsAutoContrast(_settings, brightness);
             return;
         }
 
@@ -320,10 +445,20 @@ public class AmbientLightSensor
         IReadOnlyList<AmbientCalibrationPoint>? calibration = null,
         Func<CancellationToken, Task<float?>>? externalLuxReader = null,
         int maxBrightness = DefaultMaxBrightness,
-        int bias = 0)
+        int bias = 0,
+        bool adjustColorTemp = false,
+        int nightColorTempKelvin = 3800)
     {
         using var timeoutCts = new CancellationTokenSource(CaptureTimeout);
-        var captureTask = CaptureOnceInnerAsync(cameraId, calibration, externalLuxReader, maxBrightness, bias, timeoutCts.Token);
+        var captureTask = CaptureOnceInnerAsync(
+            cameraId,
+            calibration,
+            externalLuxReader,
+            maxBrightness,
+            bias,
+            adjustColorTemp,
+            nightColorTempKelvin,
+            timeoutCts.Token);
         var winner = await Task.WhenAny(captureTask, Task.Delay(CaptureTimeout));
 
         AmbientCaptureResult result;
@@ -345,12 +480,23 @@ public class AmbientLightSensor
         return result;
     }
 
+    private static string FormatWarmthSuffix(int luma, bool adjustColorTemp, int nightColorTempKelvin)
+    {
+        if (!adjustColorTemp)
+            return string.Empty;
+
+        var warmthPct = DisplayGamma.KelvinToWarmthPercent(MapLumaToColorTemp(luma, nightColorTempKelvin));
+        return warmthPct <= 0 ? ", warmth Off" : $", warmth {warmthPct}%";
+    }
+
     private static async Task<AmbientCaptureResult> CaptureOnceInnerAsync(
         string? cameraId,
         IReadOnlyList<AmbientCalibrationPoint>? calibration,
         Func<CancellationToken, Task<float?>>? externalLuxReader,
         int maxBrightness,
         int bias,
+        bool adjustColorTemp,
+        int nightColorTempKelvin,
         CancellationToken ct)
     {
         if (externalLuxReader is not null)
@@ -360,15 +506,16 @@ public class AmbientLightSensor
             {
                 var luma = LuxToEquivalentLuma(lux);
                 var brightness = MapLumaToBrightness(luma, calibration, maxBrightness, bias);
+                var warmth = FormatWarmthSuffix(luma, adjustColorTemp, nightColorTempKelvin);
                 return new AmbientCaptureResult(
                     true,
                     luma,
                     brightness,
-                    $"Home Assistant sensor OK — {lux:F0} lux (room light {AmbientLampEvaluator.LumaToRoomLightPercent(luma)}% → monitor {brightness}%).");
+                    $"Home Assistant sensor OK — {lux:F0} lux (room light {AmbientLampEvaluator.LumaToRoomLightPercent(luma)}% → monitor {brightness}%{warmth}).");
             }
         }
 
-        if (string.IsNullOrEmpty(cameraId) && TryReadHardwareLightSensor(calibration, maxBrightness, bias) is { } sensorResult)
+        if (string.IsNullOrEmpty(cameraId) && TryReadHardwareLightSensor(calibration, maxBrightness, bias, adjustColorTemp, nightColorTempKelvin) is { } sensorResult)
             return sensorResult;
 
         try
@@ -396,11 +543,12 @@ public class AmbientLightSensor
                 using var bitmap = capturedPhoto.Frame.SoftwareBitmap;
                 var luma = ComputeAverageLuma(bitmap);
                 var brightness = MapLumaToBrightness(luma, calibration, maxBrightness, bias);
+                var warmth = FormatWarmthSuffix(luma, adjustColorTemp, nightColorTempKelvin);
                 return new AmbientCaptureResult(
                     true,
                     luma,
                     brightness,
-                    $"Camera OK — room light {AmbientLampEvaluator.LumaToRoomLightPercent(luma)}% → monitor {brightness}%.");
+                    $"Camera OK — room light {AmbientLampEvaluator.LumaToRoomLightPercent(luma)}% → monitor {brightness}%{warmth}.");
             }
             finally
             {
@@ -423,7 +571,9 @@ public class AmbientLightSensor
     private static AmbientCaptureResult? TryReadHardwareLightSensor(
         IReadOnlyList<AmbientCalibrationPoint>? calibration,
         int maxBrightness,
-        int bias)
+        int bias,
+        bool adjustColorTemp,
+        int nightColorTempKelvin)
     {
         try
         {
@@ -434,11 +584,12 @@ public class AmbientLightSensor
 
             var luma = LuxToEquivalentLuma(reading.IlluminanceInLux);
             var brightness = MapLumaToBrightness(luma, calibration, maxBrightness, bias);
+            var warmth = FormatWarmthSuffix(luma, adjustColorTemp, nightColorTempKelvin);
             return new AmbientCaptureResult(
                 true,
                 luma,
                 brightness,
-                $"Light sensor OK — {reading.IlluminanceInLux:F0} lux (room light {AmbientLampEvaluator.LumaToRoomLightPercent(luma)}% → monitor {brightness}%).");
+                $"Light sensor OK — {reading.IlluminanceInLux:F0} lux (room light {AmbientLampEvaluator.LumaToRoomLightPercent(luma)}% → monitor {brightness}%{warmth}).");
         }
         catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or InvalidOperationException)
         {

@@ -149,6 +149,7 @@ public partial class SettingsWindow : FluentWindow
         FadeDurationRow.Visibility = isSchedule && isGradual ? Visibility.Visible : Visibility.Collapsed;
         ScheduleColorTempToggle.IsChecked = _settings.ScheduleAdjustColorTemp;
         NightColorTempRow.Visibility = isSchedule && _settings.ScheduleAdjustColorTemp ? Visibility.Visible : Visibility.Collapsed;
+        AmbientColorTempToggle.IsChecked = _settings.AmbientAdjustColorTemp;
         AmbientCard.Visibility = isAmbient ? Visibility.Visible : Visibility.Collapsed;
 
         var stepperVisibility = isSolar ? Visibility.Collapsed : Visibility.Visible;
@@ -206,7 +207,9 @@ public partial class SettingsWindow : FluentWindow
             calibration: _settings.AmbientCalibration,
             externalLuxReader: luxReader,
             maxBrightness: _settings.AmbientMaxBrightness,
-            bias: _settings.AmbientBrightnessBias);
+            bias: _settings.AmbientBrightnessBias,
+            adjustColorTemp: _settings.AmbientAdjustColorTemp,
+            nightColorTempKelvin: _settings.NightColorTempKelvin);
         AmbientTestResultText.Text = result.Message;
 
         AmbientTestButton.IsEnabled = true;
@@ -216,6 +219,14 @@ public partial class SettingsWindow : FluentWindow
     private void AmbientMaxBrightnessUp_Click(object sender, RoutedEventArgs e) => AdjustAmbientMaxBrightness(5);
     private void AmbientBiasDown_Click(object sender, RoutedEventArgs e) => AdjustAmbientBias(-5);
     private void AmbientBiasUp_Click(object sender, RoutedEventArgs e) => AdjustAmbientBias(5);
+
+    private void AmbientColorTempToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.AmbientAdjustColorTemp = AmbientColorTempToggle.IsChecked == true;
+        _settings.Save();
+        RefreshScheduleFields();
+        NotifyAmbientChangedIfActive();
+    }
 
     private void AdjustAmbientMaxBrightness(int delta)
     {
@@ -264,7 +275,7 @@ public partial class SettingsWindow : FluentWindow
         DayBrightnessLabel.Text = $"{_settings.DayBrightness}%";
         NightBrightnessLabel.Text = $"{_settings.NightBrightness}%";
         TransitionMinutesLabel.Text = $"{_settings.TransitionMinutes} min";
-        NightColorTempLabel.Text = $"{_settings.NightColorTempKelvin}K";
+        NightColorTempLabel.Text = FormatWarmthLevel(_settings.NightColorTempKelvin);
         AmbientMaxBrightnessLabel.Text = $"{Math.Clamp(_settings.AmbientMaxBrightness, AmbientLightSensor.MinMaxBrightness, 100)}%";
         AmbientBiasLabel.Text = FormatOffset(Math.Clamp(_settings.AmbientBrightnessBias, AmbientLightSensor.MinBias, AmbientLightSensor.MaxBias));
         AutoModeStatusText.Text = AutoModeStatus.GetText(_settings, today, utcOffset);
@@ -572,9 +583,18 @@ public partial class SettingsWindow : FluentWindow
 
     private void RefreshEyeComfortUi()
     {
+        AutoContrastToggle.IsChecked = _settings.AutoAdjustContrast;
         AllowSubZeroDimmingToggle.IsChecked = _settings.AllowSubZeroDimming;
         PreferHardwareColorTempToggle.IsChecked = _settings.PreferHardwareColorTemp;
         PauseInFullscreenToggle.IsChecked = _settings.PauseInFullscreen;
+    }
+
+    private void AutoContrastToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.AutoAdjustContrast = AutoContrastToggle.IsChecked == true;
+        _settings.Save();
+        RefreshScheduleFields();
+        ((App)System.Windows.Application.Current).OnAutoContrastSettingChanged();
     }
 
     private void ScheduleColorTempToggle_Click(object sender, RoutedEventArgs e)
@@ -585,18 +605,24 @@ public partial class SettingsWindow : FluentWindow
         NotifyScheduleChangedIfActive(forceReapply: true);
     }
 
-    private void NightColorTempDown_Click(object sender, RoutedEventArgs e) => AdjustNightColorTemp(-200);
-    private void NightColorTempUp_Click(object sender, RoutedEventArgs e) => AdjustNightColorTemp(200);
+    private void NightColorTempDown_Click(object sender, RoutedEventArgs e) => AdjustNightWarmthPercent(-5);
+    private void NightColorTempUp_Click(object sender, RoutedEventArgs e) => AdjustNightWarmthPercent(5);
 
-    private void AdjustNightColorTemp(int deltaKelvin)
+    private void AdjustNightWarmthPercent(int deltaPercent)
     {
-        _settings.NightColorTempKelvin = Math.Clamp(
-            _settings.NightColorTempKelvin + deltaKelvin,
-            DisplayGamma.MinColorTempKelvin,
-            DisplayGamma.NeutralColorTempKelvin);
+        var currentPercent = DisplayGamma.KelvinToWarmthPercent(_settings.NightColorTempKelvin);
+        var nextPercent = Math.Clamp(currentPercent + deltaPercent, 0, 100);
+        _settings.NightColorTempKelvin = DisplayGamma.WarmthPercentToKelvin(nextPercent);
         _settings.Save();
         RefreshScheduleFields();
         NotifyScheduleChangedIfActive(forceReapply: true);
+        NotifyAmbientChangedIfActive();
+    }
+
+    private static string FormatWarmthLevel(int kelvin)
+    {
+        var percent = DisplayGamma.KelvinToWarmthPercent(kelvin);
+        return percent <= 0 ? "Off" : $"{percent}%";
     }
 
     private void AllowSubZeroDimmingToggle_Click(object sender, RoutedEventArgs e)

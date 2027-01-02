@@ -41,8 +41,15 @@ internal static class AutoModeStatus
                 var lampNote = settings.RoomLightingEnabled && settings.RoomLightingFollowAmbient
                     ? " Room lamp follows ambient light."
                     : string.Empty;
-                return $"Uses your light sensor or webcam every {AmbientLightSensor.SampleIntervalSeconds} seconds to match the room's light. " +
-                       "Drag a brightness slider to teach it what you prefer." + lampNote;
+                var targets = (settings.AmbientAdjustColorTemp, settings.AutoAdjustContrast) switch
+                {
+                    (true, true) => "brightness, warmth, and contrast",
+                    (true, false) => "brightness and warmth",
+                    (false, true) => "brightness and contrast",
+                    _ => "brightness",
+                };
+                return $"Uses your light sensor or webcam every {AmbientLightSensor.SampleIntervalSeconds} seconds to adjust {targets} automatically. " +
+                       "Drag a slider anytime to fine-tune." + lampNote;
             default:
                 return string.Empty;
         }
