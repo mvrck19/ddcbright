@@ -12,7 +12,7 @@ namespace DdcBright;
 public partial class FlyoutWindow : FluentWindow
 {
     private const int WheelStepPercent = 5;
-    private const int WarmthWheelStepKelvin = 200;
+    private const int WarmthWheelStepPercent = 5;
 
     private List<MonitorHandle> _monitors = [];
     private readonly Settings _settings;
@@ -126,16 +126,22 @@ public partial class FlyoutWindow : FluentWindow
     private static void SetChecked(ToggleButton button, string? activeId, string sceneId) =>
         button.IsChecked = string.Equals(activeId, sceneId, StringComparison.OrdinalIgnoreCase);
 
-    private void RefreshWarmthUi()
+    internal void RefreshWarmthUi()
     {
-        var kelvin = Math.Clamp(_settings.ManualColorTempKelvin, DisplayGamma.MinColorTempKelvin, DisplayGamma.NeutralColorTempKelvin);
+        var app = System.Windows.Application.Current as App;
+        var kelvin = app?.DisplayController is not null ? app.CurrentColorTempKelvin : _settings.ManualColorTempKelvin;
+        var percent = DisplayGamma.KelvinToWarmthPercent(kelvin);
         _suppressWarmthEvent = true;
-        WarmthSlider.Value = kelvin;
-        WarmthValueLabel.Text = $"{kelvin}K";
+        WarmthSlider.Value = percent;
+        WarmthValueLabel.Text = percent <= 0 ? "Off" : $"{percent}%";
         _suppressWarmthEvent = false;
+
+        var isAuto = (_settings.AutoBrightnessMode == AutoBrightnessMode.Ambient && _settings.AmbientAdjustColorTemp)
+            || (_settings.AutoBrightnessMode == AutoBrightnessMode.Schedule && _settings.ScheduleAdjustColorTemp);
+        WarmthAutoBadge.Visibility = isAuto ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void RefreshRoomLampUi()
+    internal void RefreshRoomLampUi()
     {
         if (!_settings.RoomLightingEnabled)
         {
@@ -144,6 +150,10 @@ public partial class FlyoutWindow : FluentWindow
         }
 
         RoomLampRow.Visibility = Visibility.Visible;
+        var isAuto = (_settings.AutoBrightnessMode == AutoBrightnessMode.Ambient && _settings.RoomLightingFollowAmbient)
+            || (_settings.AutoBrightnessMode == AutoBrightnessMode.Schedule && _settings.RoomLightingFollowSchedule);
+        RoomLampAutoBadge.Visibility = isAuto ? Visibility.Visible : Visibility.Collapsed;
+
         var controller = ((App)System.Windows.Application.Current).RoomLighting;
         var state = controller?.LastKnownState;
         ApplyRoomLampUiState(state?.On == true ? state.BrightnessPercent : 0, controller?.LastError);
@@ -380,8 +390,9 @@ public partial class FlyoutWindow : FluentWindow
         if (_suppressWarmthEvent || !IsInitialized)
             return;
 
-        var kelvin = ((int)Math.Round(e.NewValue / 50.0)) * 50;
-        WarmthValueLabel.Text = $"{kelvin}K";
+        var percent = Math.Clamp((int)Math.Round(e.NewValue), 0, 100);
+        WarmthValueLabel.Text = percent <= 0 ? "Off" : $"{percent}%";
+        var kelvin = DisplayGamma.WarmthPercentToKelvin(percent);
         RefreshSceneUi();
 
         _warmthDebouncer.Trigger(() =>
@@ -397,7 +408,7 @@ public partial class FlyoutWindow : FluentWindow
     private void WarmthRow_PreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
     {
         WarmthSlider.Value = Math.Clamp(
-            WarmthSlider.Value + Math.Sign(e.Delta) * WarmthWheelStepKelvin,
+            WarmthSlider.Value + Math.Sign(e.Delta) * WarmthWheelStepPercent,
             WarmthSlider.Minimum,
             WarmthSlider.Maximum);
         e.Handled = true;

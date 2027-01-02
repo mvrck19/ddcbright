@@ -67,4 +67,53 @@ public class DisplayGammaTests
         Assert.True(warm.G < baseline.G);
         Assert.True(warm.B < baseline.B);
     }
+
+    [Theory]
+    [InlineData(6500, 0)]
+    [InlineData(4600, 50)]
+    [InlineData(2700, 100)]
+    public void WarmthPercent_RoundTripsWithKelvin(int kelvin, int expectedPercent)
+    {
+        Assert.Equal(expectedPercent, DisplayGamma.KelvinToWarmthPercent(kelvin));
+        Assert.Equal(kelvin, DisplayGamma.WarmthPercentToKelvin(expectedPercent));
+    }
+
+    [Fact]
+    public void ExceedsWin32SafeEnvelope_FlagsSteepUnclampedWarmRamps()
+    {
+        var mild = DisplayGamma.KelvinToRgb(5000);
+        var mildRamp = DisplayGamma.BuildGammaRamp(null, mild.R, mild.G, mild.B, clampForWin32Safety: false);
+        Assert.False(DisplayGamma.ExceedsWin32SafeEnvelope(mildRamp));
+
+        var night = DisplayGamma.KelvinToRgb(3200);
+        var nightRamp = DisplayGamma.BuildGammaRamp(null, night.R, night.G, night.B, clampForWin32Safety: false);
+        Assert.True(DisplayGamma.ExceedsWin32SafeEnvelope(nightRamp));
+
+        var warm = DisplayGamma.KelvinToRgb(2700);
+        var warmRamp = DisplayGamma.BuildGammaRamp(null, warm.R, warm.G, warm.B, clampForWin32Safety: false);
+        Assert.True(DisplayGamma.ExceedsWin32SafeEnvelope(warmRamp));
+
+        var clampedRamp = DisplayGamma.BuildGammaRamp(null, warm.R, warm.G, warm.B, clampForWin32Safety: true);
+        Assert.False(DisplayGamma.ExceedsWin32SafeEnvelope(clampedRamp));
+    }
+
+    [Theory]
+    [InlineData(70u, 100u, 80, 70u)]
+    [InlineData(70u, 100u, 45, 70u)]
+    [InlineData(70u, 100u, 0, 53u)]
+    [InlineData(20u, 100u, 0, 20u)] // never drops below already-low baseline / 25% safety floor
+    [InlineData(0u, 100u, 0, 0u)]
+    public void ScaleContrastBaseline_SoftensOnlyInDarkRooms(uint current, uint max, int brightness, uint expected)
+    {
+        Assert.Equal(expected, DisplayController.ScaleContrastBaseline(current, max, brightness));
+    }
+
+    [Fact]
+    public void ResolveUserColorPreset_PrefersUser1ThenFallbackPresets()
+    {
+        Assert.Equal(MonitorControl.VcpColorPresetUser1, DisplayController.ResolveUserColorPreset(null));
+        Assert.Equal(0x0Cu, DisplayController.ResolveUserColorPreset(VcpCapabilities.Parse("(vcp(14(05 0C)))")));
+        Assert.Equal(0x0Bu, DisplayController.ResolveUserColorPreset(VcpCapabilities.Parse("(vcp(14(05 0B 0C)))")));
+        Assert.Equal(0x0Du, DisplayController.ResolveUserColorPreset(VcpCapabilities.Parse("(vcp(14(05 0D)))")));
+    }
 }

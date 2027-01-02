@@ -15,6 +15,7 @@ public class Settings
 {
     internal const int MinMonitorOffset = -50;
     internal const int MaxMonitorOffset = 50;
+    internal const int CurrentAutomationDefaultsVersion = 1;
 
     public ThemePreference Theme { get; set; } = ThemePreference.System;
 
@@ -31,6 +32,7 @@ public class Settings
     public List<AmbientCalibrationPoint> AmbientCalibration { get; set; } = [];
     public int AmbientMaxBrightness { get; set; } = AmbientLightSensor.DefaultMaxBrightness;
     public int AmbientBrightnessBias { get; set; } = 0;
+    public bool AmbientAdjustColorTemp { get; set; } = true;
 
     public Dictionary<string, int> MonitorBrightnessOffsets { get; set; } = [];
 
@@ -40,8 +42,9 @@ public class Settings
     public string ToggleAutoModeHotkey { get; set; } = "Ctrl+Alt+A";
 
     public bool AllowSubZeroDimming { get; set; } = false;
-    public bool PreferHardwareColorTemp { get; set; } = false;
-    public bool ScheduleAdjustColorTemp { get; set; } = false;
+    public bool PreferHardwareColorTemp { get; set; } = true;
+    public bool AutoAdjustContrast { get; set; } = true;
+    public bool ScheduleAdjustColorTemp { get; set; } = true;
     public int DayColorTempKelvin { get; set; } = DisplayGamma.NeutralColorTempKelvin;
     public int NightColorTempKelvin { get; set; } = 3800;
     public int ManualColorTempKelvin { get; set; } = DisplayGamma.NeutralColorTempKelvin;
@@ -65,15 +68,27 @@ public class Settings
     public string HomeAssistantLuxEntityId { get; set; } = string.Empty;
     public string WledHost { get; set; } = string.Empty;
     public bool RoomLightingApplyWithScenes { get; set; } = true;
-    public bool RoomLightingFollowSchedule { get; set; } = false;
+    public bool RoomLightingFollowSchedule { get; set; } = true;
     public int DayLampBrightness { get; set; } = 0;
     public int NightLampBrightness { get; set; } = 30;
-    public bool RoomLightingFollowAmbient { get; set; } = false;
+    public bool RoomLightingFollowAmbient { get; set; } = true;
     public int AmbientLampThresholdPercent { get; set; } = AmbientLampEvaluator.DefaultDarkThresholdPercent;
     public int AmbientLampBrightBrightness { get; set; } = AmbientLampEvaluator.DefaultBrightLampBrightness;
     public int AmbientLampDarkBrightness { get; set; } = AmbientLampEvaluator.DefaultDarkLampBrightness;
     public bool LocalApiEnabled { get; set; } = false;
     public int LocalApiPort { get; set; } = LocalApiServer.DefaultPort;
+    public int? AutomationDefaultsVersion { get; set; }
+
+    internal void ApplyAutomationDefaults()
+    {
+        PreferHardwareColorTemp = true;
+        ScheduleAdjustColorTemp = true;
+        AmbientAdjustColorTemp = true;
+        AutoAdjustContrast = true;
+        RoomLightingFollowSchedule = true;
+        RoomLightingFollowAmbient = true;
+        AutomationDefaultsVersion = CurrentAutomationDefaultsVersion;
+    }
 
     internal string GetTapoPassword() => SecretProtector.Unprotect(TapoPasswordProtected);
     internal void SetTapoPassword(string plaintext) => TapoPasswordProtected = SecretProtector.Protect(plaintext);
@@ -129,7 +144,11 @@ public class Settings
                 var json = File.ReadAllText(path);
                 var settings = JsonSerializer.Deserialize<Settings>(json);
                 if (settings is not null)
+                {
+                    if (settings.AutomationDefaultsVersion is null)
+                        settings.ApplyAutomationDefaults();
                     return settings;
+                }
             }
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
@@ -142,6 +161,7 @@ public class Settings
 
     internal void Save(string path)
     {
+        AutomationDefaultsVersion ??= CurrentAutomationDefaultsVersion;
         var tempPath = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {

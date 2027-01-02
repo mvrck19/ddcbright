@@ -31,6 +31,8 @@ public static class MonitorControl
     internal const byte VcpCodeInputSource = 0x60;
     internal const byte VcpCodePowerMode = 0xD6;
     internal const byte VcpCodeDisplayMode = 0xDC;
+    internal const uint VcpColorPresetUser1 = 0x0B;
+    internal const int MinDdcWriteSpacingMs = 50;
 
     // Last brightness and VCP maximum observed per monitor, keyed by DeviceId
     // (handles are re-issued on every enumeration and descriptions can match
@@ -41,6 +43,20 @@ public static class MonitorControl
     private static readonly ConcurrentDictionary<string, uint> LastKnownMax = new();
     private static readonly ConcurrentDictionary<string, byte[]> WmiLevels = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, MonitorCapabilities> CapabilitiesCache = new();
+    private static readonly ConcurrentDictionary<string, long> LastDdcWriteTickMs = new(StringComparer.OrdinalIgnoreCase);
+
+    private static void PaceDdcWrite(string deviceId)
+    {
+        if (LastDdcWriteTickMs.TryGetValue(deviceId, out var lastTick))
+        {
+            var elapsed = Environment.TickCount64 - lastTick;
+            if (elapsed is >= 0 and < MinDdcWriteSpacingMs)
+                Thread.Sleep((int)(MinDdcWriteSpacingMs - elapsed));
+        }
+    }
+
+    private static void RecordDdcWrite(string deviceId) =>
+        LastDdcWriteTickMs[deviceId] = Environment.TickCount64;
 
     public static bool TryGetLastKnownBrightness(MonitorHandle monitor, out int percent) =>
         LastKnown.TryGetValue(monitor.DeviceId, out percent);
@@ -301,11 +317,15 @@ public static class MonitorControl
                 var max = LastKnownMax.TryGetValue(monitor.DeviceId, out var cachedMax) ? cachedMax : 100u;
                 var raw = ScalePercentToRaw(clamped, max);
                 success = false;
+                PaceDdcWrite(monitor.DeviceId);
                 HandlesLock.EnterReadLock();
                 try
                 {
                     if (ActiveHandles.Contains(monitor.Handle))
+                    {
                         success = SetVCPFeature(monitor.Handle, VcpCodeBrightness, raw);
+                        RecordDdcWrite(monitor.DeviceId);
+                    }
                 }
                 finally
                 {
@@ -383,10 +403,16 @@ public static class MonitorControl
         if (monitor.IsInternal)
             return false;
 
+        PaceDdcWrite(monitor.DeviceId);
         HandlesLock.EnterReadLock();
         try
         {
-            return ActiveHandles.Contains(monitor.Handle) && SetVCPFeature(monitor.Handle, vcpCode, value);
+            if (!ActiveHandles.Contains(monitor.Handle))
+                return false;
+
+            var ok = SetVCPFeature(monitor.Handle, vcpCode, value);
+            RecordDdcWrite(monitor.DeviceId);
+            return ok;
         }
         finally
         {

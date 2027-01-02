@@ -227,4 +227,16 @@ public class AmbientLightSensorTests
         Assert.Equal(0, evaluator.Evaluate(128, 128, 35, 0, 35));
         Assert.False(evaluator.IsDark);
     }
+
+    [Theory]
+    [InlineData(20, 3800, 3800)]
+    [InlineData(35, 3800, 3800)]
+    [InlineData(90, 3800, 5150)]
+    [InlineData(145, 3800, 6500)]
+    [InlineData(200, 3800, 6500)]
+    [InlineData(10, 3200, 3200)]
+    public void MapLumaToColorTemp_InterpolatesBetweenDarkRoomAndDaylight(int luma, int nightKelvin, int expectedKelvin)
+    {
+        Assert.Equal(expectedKelvin, AmbientLightSensor.MapLumaToColorTemp(luma, nightKelvin));
+    }
 }

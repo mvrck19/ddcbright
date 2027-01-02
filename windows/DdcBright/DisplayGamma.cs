@@ -44,6 +44,18 @@ internal static class DisplayGamma
     [DllImport("gdi32.dll")]
     private static extern bool SetDeviceGammaRamp(IntPtr hdc, ref GammaRamp lpRamp);
 
+    internal static int KelvinToWarmthPercent(int kelvin)
+    {
+        var clamped = Math.Clamp(kelvin, MinColorTempKelvin, NeutralColorTempKelvin);
+        return (int)Math.Round((NeutralColorTempKelvin - clamped) * 100.0 / (NeutralColorTempKelvin - MinColorTempKelvin));
+    }
+
+    internal static int WarmthPercentToKelvin(int warmthPercent)
+    {
+        var clamped = Math.Clamp(warmthPercent, 0, 100);
+        return NeutralColorTempKelvin - (int)Math.Round(clamped / 100.0 * (NeutralColorTempKelvin - MinColorTempKelvin));
+    }
+
     internal static (double R, double G, double B) KelvinToRgb(int kelvin)
     {
         var clamped = Math.Clamp(kelvin, MinColorTempKelvin, NeutralColorTempKelvin);
@@ -104,12 +116,34 @@ internal static class DisplayGamma
         return ramp;
     }
 
+    internal static bool ExceedsWin32SafeEnvelope(GammaRamp ramp)
+    {
+        for (var i = 0; i < 256; i++)
+        {
+            var identity = i * 257;
+            if (Math.Abs(ramp.Red[i] - identity) > Win32SafeMaxDeviation
+                || Math.Abs(ramp.Green[i] - identity) > Win32SafeMaxDeviation
+                || Math.Abs(ramp.Blue[i] - identity) > Win32SafeMaxDeviation)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static ushort ScaleEntry(int baseValue, double gain, int identity, bool clampForWin32Safety)
     {
         var scaled = (int)Math.Round(baseValue * gain);
         if (clampForWin32Safety)
             scaled = Math.Clamp(scaled, identity - Win32SafeMaxDeviation, identity + Win32SafeMaxDeviation);
         return (ushort)Math.Clamp(scaled, 0, ushort.MaxValue);
+    }
+
+    private static IntPtr OpenMonitorDc(string gdiDeviceName)
+    {
+        var hdc = CreateDCW("DISPLAY", gdiDeviceName, null, IntPtr.Zero);
+        return hdc != IntPtr.Zero ? hdc : CreateDCW(gdiDeviceName, gdiDeviceName, null, IntPtr.Zero);
     }
 
     internal static bool ApplyColorTemp(string? gdiDeviceName, int kelvin)
@@ -127,7 +161,7 @@ internal static class DisplayGamma
 
         lock (StateLock)
         {
-            var hdc = CreateDCW("DISPLAY", gdiDeviceName, null, IntPtr.Zero);
+            var hdc = OpenMonitorDc(gdiDeviceName);
             if (hdc == IntPtr.Zero)
                 return false;
 
@@ -148,8 +182,30 @@ internal static class DisplayGamma
                 }
 
                 var ramp = BuildGammaRamp(baseline, rGain, gGain, bGain, clampForWin32Safety: false);
-                if (SetDeviceGammaRamp(hdc, ref ramp))
-                    return true;
+                if (!ExceedsWin32SafeEnvelope(ramp))
+                {
+                    if (SetDeviceGammaRamp(hdc, ref ramp))
+                        return true;
+                }
+                else
+                {
+                    // SetDeviceGammaRamp can return true while silently ignoring ramps
+                    // beyond the default GdiIcmGammaRange envelope, so read back to confirm.
+                    if (SetDeviceGammaRamp(hdc, ref ramp))
+                    {
+                        var verifyRamp = new GammaRamp
+                        {
+                            Red = new ushort[256],
+                            Green = new ushort[256],
+                            Blue = new ushort[256],
+                        };
+                        if (GetDeviceGammaRamp(hdc, ref verifyRamp)
+                            && Math.Abs(verifyRamp.Blue[255] - ramp.Blue[255]) <= 4096)
+                        {
+                            return true;
+                        }
+                    }
+                }
 
                 // Retry within Win32's heuristic envelope when GdiIcmGammaRange is not widened.
                 var safeRamp = BuildGammaRamp(baseline, rGain, gGain, bGain, clampForWin32Safety: true);
@@ -172,7 +228,7 @@ internal static class DisplayGamma
             if (!Baselines.TryRemove(gdiDeviceName, out var baseline))
                 return;
 
-            var hdc = CreateDCW("DISPLAY", gdiDeviceName, null, IntPtr.Zero);
+            var hdc = OpenMonitorDc(gdiDeviceName);
             if (hdc == IntPtr.Zero)
                 return;
 

@@ -130,6 +130,15 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Also adjust warmth" FontSize="12.5" VerticalAlignment="Center" />
+                                <ToggleButton x:Name="AmbientColorTempToggle" Grid.Column="1" Style="{StaticResource PillToggleStyle}"
+                                              VerticalAlignment="Center" Click="AmbientColorTempToggle_Click" />
+                            </Grid>
+                            <Grid Margin="0,10,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
                                 <TextBlock x:Name="AmbientTestResultText" Grid.Column="0" FontSize="12"
                                            Foreground="{DynamicResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"
                                            VerticalAlignment="Center" Margin="0,0,12,0" />
@@ -366,6 +375,15 @@
                     <TextBlock Text="Eye comfort" FontSize="12" FontWeight="SemiBold" Margin="0,12,0,6" />
                     <Border Style="{StaticResource SettingsCardStyle}" Margin="0">
                         <StackPanel>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Auto-soften contrast in dark rooms" FontSize="12.5" VerticalAlignment="Center" />
+                                <ToggleButton x:Name="AutoContrastToggle" Grid.Column="1" Style="{StaticResource PillToggleStyle}"
+                                              VerticalAlignment="Center" Click="AutoContrastToggle_Click" />
+                            </Grid>
                             <Grid Margin="0,0,0,8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />

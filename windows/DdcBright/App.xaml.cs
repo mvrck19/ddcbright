@@ -153,14 +153,16 @@ public partial class App : System.Windows.Application
             _settings,
             percent => NotifyBrightnessUpdated(percent),
             _displayController,
-            onLampBrightnessApplied: lampPct => _ = _roomLighting.SetBrightnessPercentAsync(lampPct));
+            onLampBrightnessApplied: lampPct => _ = ApplyAutoLampBrightnessAsync(lampPct),
+            onColorTempApplied: NotifyColorTempUpdated);
         _ambientSensor = new AmbientLightSensor(
             _settings,
             percent => NotifyBrightnessUpdated(percent),
             _displayController,
             externalLuxReader: ct => _roomLighting.ReadExternalLuxAsync(ct),
             isInLampCooldown: () => _roomLighting.IsWithinAmbientCooldown(),
-            onLampBrightnessApplied: lampPct => _ = _roomLighting.SetBrightnessPercentAsync(lampPct));
+            onLampBrightnessApplied: lampPct => _ = ApplyAutoLampBrightnessAsync(lampPct),
+            onColorTempApplied: NotifyColorTempUpdated);
         if (_settings.AutoBrightnessMode != AutoBrightnessMode.Off)
             _lastActiveAutoMode = _settings.AutoBrightnessMode;
         ApplyAutoBrightnessMode();
@@ -257,7 +259,7 @@ public partial class App : System.Windows.Application
             }
 
             if (_settings.ManualColorTempKelvin < DisplayGamma.NeutralColorTempKelvin
-                && _settings.AutoBrightnessMode != AutoBrightnessMode.Schedule)
+                && _settings.AutoBrightnessMode == AutoBrightnessMode.Off)
             {
                 _displayController.SetAllMonitorsColorTemp(_settings, _settings.ManualColorTempKelvin);
             }
@@ -348,12 +350,51 @@ public partial class App : System.Windows.Application
             case AutoBrightnessMode.Ambient:
                 _ambientSensor!.Start();
                 break;
+            default:
+                if (_displayController is not null)
+                {
+                    _currentColorTempKelvin = _settings.ManualColorTempKelvin;
+                    var manualKelvin = _settings.ManualColorTempKelvin;
+                    _ = Task.Run(() =>
+                    {
+                        _displayController.RestoreAllContrast();
+                        _displayController.SetAllMonitorsColorTemp(_settings, manualKelvin);
+                    });
+                }
+                break;
         }
     }
 
     internal DisplayController? DisplayController => _displayController;
     internal RoomLightingController? RoomLighting => _roomLighting;
     internal LocalApiServer? LocalApi => _localApiServer;
+    internal int CurrentColorTempKelvin => _currentColorTempKelvin;
+
+    internal void NotifyColorTempUpdated(int kelvin)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(() => NotifyColorTempUpdated(kelvin));
+            return;
+        }
+
+        _currentColorTempKelvin = Math.Clamp(kelvin, DisplayGamma.MinColorTempKelvin, DisplayGamma.NeutralColorTempKelvin);
+        if (_flyout is { IsVisible: true })
+            _flyout.RefreshWarmthUi();
+    }
+
+    private async Task ApplyAutoLampBrightnessAsync(int lampPercent)
+    {
+        if (_roomLighting is null)
+            return;
+
+        _ = await _roomLighting.SetBrightnessPercentAsync(lampPercent).ConfigureAwait(false);
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            if (_flyout is { IsVisible: true })
+                _flyout.RefreshRoomLampUi();
+        });
+    }
 
     internal IReadOnlyDictionary<HotkeyAction, bool> HotkeyRegistrationStatus =>
         _hotkeys?.RegistrationStatus ?? EmptyHotkeyStatus;
@@ -423,6 +464,7 @@ public partial class App : System.Windows.Application
             _ = Task.Run(() =>
             {
                 _displayController.SetAllMonitorsBrightness(_settings, scene.Brightness);
+                _displayController.SetAllMonitorsAutoContrast(_settings, scene.Brightness);
                 _displayController.SetAllMonitorsColorTemp(_settings, scene.ColorTempKelvin);
             });
         }
@@ -442,10 +484,21 @@ public partial class App : System.Windows.Application
         _settings!.ManualColorTempKelvin = clamped;
         _settings.ActiveSceneId = null;
         _currentColorTempKelvin = clamped;
+        _ambientSensor?.NotifyManualColorTempOverride(clamped);
         _colorTempSaveDebouncer.Trigger(_settings.Save);
 
         if (_displayController is not null)
             _ = Task.Run(() => _displayController.SetAllMonitorsColorTemp(_settings, clamped));
+    }
+
+    internal void OnAutoContrastSettingChanged()
+    {
+        if (!_settings!.AutoAdjustContrast)
+            _ = Task.Run(() => _displayController?.RestoreAllContrast());
+        else if (_settings.AutoBrightnessMode == AutoBrightnessMode.Ambient)
+            _ambientSensor?.NotifySettingsChanged();
+        else if (_settings.AutoBrightnessMode == AutoBrightnessMode.Schedule)
+            _scheduler?.NotifySettingsChanged(forceReapply: true);
     }
 
     internal void OnSubZeroSettingChanged()
@@ -497,6 +550,7 @@ public partial class App : System.Windows.Application
             if (match.Action == AppRuleAction.PauseColorAndDim)
             {
                 _displayController.ClearOverlays();
+                _displayController.RestoreAllContrast();
                 _displayController.SetAllMonitorsColorTemp(_settings, DisplayGamma.NeutralColorTempKelvin);
             }
             else if (match.Action == AppRuleAction.ApplyScene && LightingScenes.FindById(match.SceneId) is { } scene)

@@ -15,6 +15,7 @@ public class BrightnessScheduler
     private readonly Action<int>? _onBrightnessApplied;
     private readonly DisplayController? _displayController;
     private readonly Action<int>? _onLampBrightnessApplied;
+    private readonly Action<int>? _onColorTempApplied;
     private readonly object _tickLock = new();
     private readonly Debouncer _settingsRefreshDebouncer = new(TimeSpan.FromMilliseconds(200));
 
@@ -45,12 +46,14 @@ public class BrightnessScheduler
         Settings settings,
         Action<int>? onBrightnessApplied = null,
         DisplayController? displayController = null,
-        Action<int>? onLampBrightnessApplied = null)
+        Action<int>? onLampBrightnessApplied = null,
+        Action<int>? onColorTempApplied = null)
     {
         _settings = settings;
         _onBrightnessApplied = onBrightnessApplied;
         _displayController = displayController;
         _onLampBrightnessApplied = onLampBrightnessApplied;
+        _onColorTempApplied = onColorTempApplied;
     }
 
     public void Start()
@@ -277,11 +280,23 @@ public class BrightnessScheduler
                 _ = MonitorControl.SetBrightness(monitor, brightness);
         }
 
+        var monitorValue = monitors.Count > 0
+            ? InterpolateBrightness(
+                _fadeStartBrightnessByDeviceId.TryGetValue(monitors[0].DeviceId, out var firstStart)
+                    ? firstStart
+                    : _fadeTargetBrightness,
+                _fadeTargetBrightness,
+                t)
+            : (int?)null;
+
+        _displayController?.SetAllMonitorsAutoContrast(_settings, monitorValue ?? _fadeTargetBrightness);
+
         if (_settings.ScheduleAdjustColorTemp && _displayController is not null)
         {
             var kelvin = InterpolateColorTemp(_fadeStartColorTemp, _fadeTargetColorTemp, t);
             _displayController.SetAllMonitorsColorTemp(_settings, kelvin);
             _lastAppliedColorTemp = kelvin;
+            _onColorTempApplied?.Invoke(kelvin);
         }
 
         int? fadeLampEmit = null;
@@ -296,14 +311,6 @@ public class BrightnessScheduler
             }
         }
 
-        var monitorValue = monitors.Count > 0
-            ? InterpolateBrightness(
-                _fadeStartBrightnessByDeviceId.TryGetValue(monitors[0].DeviceId, out var firstStart)
-                    ? firstStart
-                    : _fadeTargetBrightness,
-                _fadeTargetBrightness,
-                t)
-            : (int?)null;
         return (monitorValue, fadeLampEmit);
     }
 
@@ -379,10 +386,12 @@ public class BrightnessScheduler
         if (_displayController is not null)
         {
             _displayController.SetAllMonitorsBrightness(_settings, baseBrightness);
+            _displayController.SetAllMonitorsAutoContrast(_settings, baseBrightness);
             if (colorTempKelvin is { } kelvin)
             {
                 _displayController.SetAllMonitorsColorTemp(_settings, kelvin);
                 _lastAppliedColorTemp = kelvin;
+                _onColorTempApplied?.Invoke(kelvin);
             }
             return;
         }
